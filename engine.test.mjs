@@ -40,3 +40,17 @@ test('company advice: switch, idle, stock run-out', () => {
   assert.ok(Math.abs(run.profit - ((x3.revenue - x3.supplies - x3.repair) * .7 - x3.wages) * 2) < 1e-6);
   assert.equal(idle.profit, -500); assert.ok(idle.gain > 0); assert.equal(a.worth, 4800);
 });
+
+await import('./design.js');
+test('ship design keeps to the payback rule', () => {
+  const E = (type, a, v, w, d, cost) => ({ type, acceleration: a, maxSpeed: v, weight: w, energyDraw: d, cost, name: 'E' + type }), R = (type, w, e, f, c, fuelId, cost) => ({ type, weight: w, energy: e, fuelConsumption: f, fuelCapacity: c, fuelId, cost, name: 'R' + type });
+  const g = { emitters: [E(1, .25, 1, 30, 10, 109), E(6, .35, 3, 40, 10, 160)], reactors: [R(1, 15, 10, .325, 40, 110, 101)] }, P = { 110: 13000, 101: 2150000, 109: 3000000, 160: 6700000, 105: 1050000, 104: 445000, 113: 500000 };
+  const base = { emitter: g.emitters[0], reactor: g.reactors[0], emitters: 2, reactors: 2, capacity: 400 }, job = { distance: 40, perDay: 1000, backLoad: 0, maxWait: 3, payback: 7 };
+  assert.equal(GTDesign.emptyWeight(base, GTDesign.PARTS), 190); assert.equal(GTDesign.hullFrom(base, 190), 25);
+  assert.equal(GTDesign.buildCost(base, GTDesign.PARTS, i => P[i]), 2 * 2150000 + 2 * 3000000 + 16 * 1050000 + 16 * 445000);
+  for (const payback of [1, 7, 60]) { const o = GTDesign.design(g, i => P[i], base, { ...job, payback });
+    for (const x of [o.best, ...o.options]) { assert.ok(x.extra <= x.save * payback && x.hours <= 24 * x.d.capacity / 1000 + 1e-9 && x.d.capacity <= 3000); assert.ok(x.runPerT >= o.best.runPerT); } }
+  const a = GTDesign.design(g, i => P[i], base, job), b = GTDesign.design(g, i => P[i], base, { ...job, payback: 60 }); assert.ok(b.best.runPerT <= a.best.runPerT);
+});
+test('efficiency floor from update 23', () => { const s = { emptyWeight: 1, emitters: 1, reactors: 1, emitter: { acceleration: 1, maxSpeed: 9 }, reactor: { type: 3, fuelConsumption: 1 } };
+  assert.equal(GT.flight(s, 0, 9, 1).fuel, GT.flight(s, 0, 9, .5).fuel); });

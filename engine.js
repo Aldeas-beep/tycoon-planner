@@ -130,7 +130,8 @@
       const ta = v / acc, da = acc * ta * ta / 2;
       return { ratio, base: da >= distance ? Math.sqrt(2 * distance / acc) : ta + (distance - da) / v };
     };
-    const t = time(power), eff = 1 - (power - 0.2);
+    // Update #23 set a floor on efficiency: hydrogen 45%, fission 55%, antimatter 70%.
+    const t = time(power), eff = Math.max(1 - (power - 0.2), { 1: 0.45, 2: 0.55, 3: 0.7 }[ship.reactor.type] || 0);
     return { ratio: t.ratio, hours: t.base / Math.min(1, (ship.condition ?? 1) + 0.2) / 4 / (ship.boost || 1),
       fuel: ship.reactors * ship.reactor.fuelConsumption / eff * time(0.5).base * (ship.fuelPerk || 1) };
   }
