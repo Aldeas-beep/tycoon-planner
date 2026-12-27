@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Tycoon planner</title>
+<meta name="claude:search" content="A planning dashboard for the browser game Galactic Tycoons. It ranks what to produce by daily profit, finds market goods priced below their usual level, picks which buildings to add for a budget, and finds the cheapest ship power and load for a trip. Dark plum header with a coral ringed planet, simple bars and tabs. Also: production calculator, profit calculator, ship fuel optimiser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1b0e1e);--ink:light-dark(#2b1030,#f8ecef);--soft:light-dark(#6d5670,#bfa8c1);--line:light-dark(#eadfeb,#3d2841);--tint:light-dark(#fdf0ec,#2a182e);--bar:light-dark(#e8502f,#ff7a5c);--good:light-dark(#006c10,#6fd07a);--bad:light-dark(#b3261e,#ff9a8f);--sky:#2b1030}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Lexend,system-ui,sans-serif;overflow-x:clip}
+.in{max-width:1000px;margin:auto;padding:0 16px}
+header{background:var(--sky);color:#fff;overflow:hidden;position:relative}
+header .in{position:relative;padding-block:26px 30px;min-height:230px;display:flex;flex-direction:column;justify-content:flex-end}
+header svg{position:absolute;right:-50px;top:-46px;width:min(62vw,380px);height:auto}
+h1{font-size:16px;font-weight:500;margin:0 0 auto;color:#f3d9de}
+#lead{position:relative;font-size:clamp(28px,6vw,44px);line-height:1.08;font-weight:600;margin:60px 0 8px;max-width:15em;text-wrap:balance}
+#fresh{position:relative;margin:0;color:#f3d9de;font-size:14px}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .in{display:flex}
+nav a{flex:1;text-align:center;padding:13px 4px;color:var(--soft);text-decoration:none;font-weight:500;border-bottom:3px solid transparent}
+nav a[aria-current]{color:var(--ink);border-color:var(--bar)}
+main{padding-block:26px 60px}
+h2{font-size:24px;line-height:1.2;font-weight:600;margin:0 0 4px}h2:not(:first-child){margin-top:38px}
+p{max-width:64ch}.note{color:var(--soft);margin:0 0 16px;font-size:14.5px}
+.row{border-top:1px solid var(--line)}
+summary{list-style:none;cursor:pointer;padding:13px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 14px;align-items:baseline}
+summary::-webkit-details-marker{display:none}
+.row b{font-weight:500}.row small{color:var(--soft);font-size:13.5px}.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.track{grid-column:1/-1;height:8px;margin-top:7px}.track i{display:block;height:100%;background:var(--bar);border-radius:0 4px 4px 0;min-width:2px}
+dl{display:grid;grid-template-columns:1fr auto;gap:5px 16px;background:var(--tint);padding:14px 16px;border-radius:10px;margin:0 0 14px;font-size:14.5px}
+dt{color:var(--soft)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+dl .t{color:var(--ink);font-weight:600}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:0 0 20px}
+label{display:block;font-size:14px;color:var(--soft)}
+input,select{display:block;width:100%;height:46px;margin-top:4px;padding:0 12px;font:16px Lexend,system-ui;color:var(--ink);background:var(--tint);border:1px solid var(--line);border-radius:9px}
+label.c{display:flex;align-items:center;gap:10px;min-height:44px;color:var(--ink)}label.c input{width:22px;height:22px;margin:0;accent-color:var(--bar)}
+:focus-visible{outline:3px solid var(--bar);outline-offset:2px}
+.big{background:var(--tint);border-radius:14px;padding:20px;margin:0 0 20px}
+.big strong{display:block;font-size:clamp(30px,7vw,44px);line-height:1.1;font-weight:600}
+.big p{margin:6px 0 0}
+button{font:500 16px Lexend,system-ui;min-height:46px;padding:0 20px;border-radius:9px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer;margin-top:14px}
+.up{color:var(--good)}.down{color:var(--bad)}
+.set>summary{display:block;font-weight:500;padding:14px 0}.set{border-block:1px solid var(--line);margin-bottom:26px}
+.spark{display:block;width:100%;height:44px;grid-column:1/-1;margin-top:4px}
+#chart{width:100%;height:230px;display:block;touch-action:pan-y}#tip{min-height:24px;font-size:14.5px}
+footer{color:var(--soft);font-size:13.5px;border-top:1px solid var(--line);padding-block:18px 40px}
+</style></head><body>
+<header><svg viewBox="0 0 380 330" aria-hidden="true"><circle cx="215" cy="150" r="98" fill="#ff6a4d"/><path d="M122 120a98 98 0 0 0 184 66c-60 22-140 2-184-66" fill="#d9402a"/><circle cx="190" cy="105" r="15" fill="#ff917a"/><circle cx="245" cy="92" r="8" fill="#ff917a"/><path d="M121 180C62 214 44 238 56 248c22 18 130-22 212-86s110-104 92-116c-12-8-42 2-82 22 26 2 44 6 44 16 0 20-52 62-112 98-46 28-98 46-108 36-6-6 4-20 19-38" fill="#ffd9c4"/><g fill="#fff"><circle cx="40" cy="90" r="2"/><circle cx="90" cy="60" r="3"/><circle cx="70" cy="290" r="2.5"/><circle cx="300" cy="280" r="2"/></g></svg>
+<div class="in"><h1>Tycoon planner</h1><p id="lead">Loading the market…</p><p id="fresh"></p></div></header>
+<nav><div class="in"><a href="#make">Make</a><a href="#trade">Trade</a><a href="#build">Build</a><a href="#ship">Ship</a></div></nav>
+<div class="in" style="padding-top:20px"><label>Game API key<input id="apikey" type="password" autocomplete="off"></label><button id="connect">Connect my company</button> <button id="forget">Forget key</button><p class="note" id="cstat">Your key is saved only in this browser and sent only to the game.</p></div><main class="in">
+<details class="set" id="setup"><summary>My company settings</summary>
+<div class="form"><label>Planet<select id="planet"><option value="0">Best planet for each good</option></select></label>
+<label>Prices based on<select id="basis"><option value="avg">Average price</option><option value="now">Lowest offer now</option></select></label>
+<label>Production bonus (×)<input id="bonus" type="number" min="1" max="5" step="0.1" value="1"></label>
+<label>Workforce overhead (%)<input id="overhead" type="number" min="0" step="1" value="0"></label></div>
+<p class="note">Technology levels. Each level adds 5% speed.</p><div class="form" id="techs"></div>
+<label class="c"><input type="checkbox" id="lockTech" checked>Only show what my technology allows</label><label class="c"><input type="checkbox" id="festive">Include festive event goods, whose prices may drop after the holidays</label></details>
+<section id="s-make"><h2>Most profitable goods</h2><p class="note">Profit a day from one level 1 building at full staffing, after inputs, worker supplies and repairs. Shipping is not included. Tap a row for the sums. Set your technology levels above, because new companies start at 0.</p>
+<div class="form"><label>Find a good<input id="find" type="search"></label><label class="c"><input type="checkbox" id="sells" checked>Only goods with enough buyers</label></div><div id="makeList"></div><button id="more">Show more</button></section>
+<section id="s-trade" hidden><h2>Cheap right now</h2><p class="note">Buy at the exchange and resell at the usual price, limited to one day of normal sales. The line is the last 7 days of average prices. The usual price is a guide, not a promise.</p><div class="form"><label>Cash for each trade ($)<input id="stake" type="number" min="1" step="1000" value="100000"></label></div><div id="buyList"></div><h2>Good time to sell</h2><p class="note">The lowest offer is more than 5% above the usual price.</p><div id="sellList"></div></section>
+<section id="s-build" hidden><h2>What to build next</h2><p class="note">The set of new level 1 buildings that earns the most, housing included. No good takes more than a quarter of its daily sales.</p>
+<div class="form"><label>Cash to spend ($)<input id="cash" type="number" min="0" step="1000" value="200000"></label><label>Free plots<input id="plots" type="number" min="1" max="60" value="8"></label></div><div id="plan"></div><h2>Fastest to pay for itself</h2><p class="note">One building with its share of housing.</p><div id="payList"></div></section>
+<section id="s-ship" hidden><h2>Cheapest way to haul it</h2><p class="note">Finds the number of trips, the load and the reactor power that use the least fuel within your time limit. Ships fly back empty between trips.</p>
+<div class="form"><label>From<select id="from"></select></label><label>To<select id="to"></select></label><label>Cargo to move (t)<input id="total" type="number" min="1" value="800"></label><label>Time limit (hours)<input id="limit" type="number" min="1" value="24"></label></div>
+<details class="set"><summary>My ship (check these against the game)</summary><p class="note">The empty weight and part counts below are starting guesses. Copy the real ones from your ship.</p><div class="form"><label>Cargo capacity (t)<input id="capacity" type="number" min="1" value="400"></label><label>Empty weight (t)<input id="empty" type="number" min="1" value="200"></label><label>Emitter<select id="emitter"></select></label><label>Emitters<input id="emitters" type="number" min="1" value="2"></label><label>Reactor<select id="reactor"></select></label><label>Reactors<input id="reactors" type="number" min="1" value="2"></label><label>Condition (%)<input id="cond" type="number" min="0" max="100" value="100"></label><label>Flight speed bonus (×)<input id="boost" type="number" min="1" step="0.1" value="1"></label></div></details>
+<div id="haul"></div><h2>Fuel against time</h2><p class="note">Every point is the least fuel possible for that total time. Drag along the line to compare.</p><svg id="chart" role="img" aria-label="Fuel needed against total hours"></svg><div id="tip" aria-live="polite"></div>
+<h2>Would more emitters help?</h2><p class="note">Same job with a different number of emitters, with reactors scaled to match and their weight added.</p><div id="whatif"></div></section>
+</main><footer class="in"><p>Unofficial fan project, not affiliated with Galactic Tycoons. Prices load when you open the page. Results follow the game wiki's formulas and have not been compared with the game itself. Your settings stay in this browser. Uses public market data; your key is stored in this browser only.</p></footer>
+<script src="engine.js"></script><script src="live.js"></script>
+<script>{
+const $=i=>document.getElementById(i),esc=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const nf=(v,d=0)=>v.toLocaleString('en-US',{maximumFractionDigits:d}),n1=v=>Math.abs(v)<10?nf(v,2):Math.abs(v)<100?nf(v,1):nf(v);
+const $$=c=>{const v=c/100,a=Math.abs(v),s=v<0?'−$':'$';return s+(a>=1e6?nf(a/1e6,2)+'M':a>=1e4?nf(a/1e3,1)+'K':nf(a,a<100?2:0))};
+const KEY='gt-planner-1',ids=[...document.querySelectorAll('input,select')].map(e=>e.id);
+let G,K,M,shown=12,saved={};try{saved=JSON.parse(localStorage.getItem(KEY))||{}}catch{}
+const val=i=>{const e=$(i);return e.type==='checkbox'?e.checked:e.type==='number'?Math.min(+e.max||1e15,Math.max(+e.min||0,+e.value||0)):e.value};
+const save=()=>{const o={};document.querySelectorAll('main input,main select').forEach(e=>o[e.id]=e.type==='checkbox'?e.checked:e.value);try{localStorage.setItem(KEY,JSON.stringify(o))}catch{}};
+const row=(name,sub,num,numSub,w,more='')=>`<details class="row"><summary><b>${name}</b><b class="num">${num}</b><small>${sub}</small><small class="num">${numSub}</small>${w==null?'':`<span class="track"><i style="width:${Math.max(0,Math.min(100,w))}%"></i></span>`}</summary>${more}</details>`;
+const dl=a=>`<dl>${a.map(([k,v,t])=>`<dt class="${t?'t':''}">${k}</dt><dd class="${t?'t':''}">${v}</dd>`).join('')}</dl>`;
+const empty=t=>`<p>${t}</p>`;
+const where=p=>esc(p.b.n)+(p.r.ty!==2&&p.planet?` on ${esc(p.planet.n)}, ${nf(p.abundance*100)}%`:'')+(p.tech?`, technology ${p.tech}`:'');
+const sums=p=>dl([[`Sells ${n1(p.units)} a day`,$$(p.revenue)],...p.r.in.map(([id,am])=>[esc(M.mat.get(id)?.n||id)+' × '+n1(am*p.units/p.r.out[1]),'−'+$$(M.price(id)*am*p.units/p.r.out[1])]),['Worker supplies','−'+$$(p.wages)],['Repairs','−'+$$(p.repair)],['Profit a day',$$(p.profit),1],['Cost to build with housing',p.capital==null?'Not priced':$$(p.capital)],['Everyone sells a day',nf(p.volume)],['Cargo a day',n1(p.tons)+' t']]);
+function make(){const q=$('find').value.trim().toLowerCase(),l=M.produce.filter(p=>(!val('sells')||p.sells)&&(!q||p.mat.n.toLowerCase().includes(q)));const top=Math.max(1,l[0]?.profit||1);
+$('makeList').innerHTML=l.slice(0,shown).map(p=>row(esc(p.mat.n),where(p),$$(p.profit),nf(p.margin*100)+'% margin',p.profit/top*100,sums(p))).join('')||empty('Nothing matches. Clear the search or turn off the buyers filter.');$('more').hidden=l.length<=shown}
+const spark=(h,fair)=>{const v=h.filter(d=>d[1]>0).sort((a,b)=>a[0]<b[0]?-1:1).map(d=>d[1]);if(v.length<2)return'';const lo=Math.min(...v,fair),hi=Math.max(...v,fair),y=x=>40-(x-lo)/((hi-lo)||1)*36;return`<svg class="spark" viewBox="0 0 300 44" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--bar)" stroke-width="2" vector-effect="non-scaling-stroke" points="${v.map((x,i)=>i/(v.length-1)*300+','+y(x)).join(' ')}"/></svg>`};
+function trade(){const t=M.trades(val('stake')*100);const item=(x,sub,num,ns,d)=>`<details class="row"><summary><b>${esc(x.mat.n)}</b><b class="num">${num}</b><small>${sub}</small><small class="num">${ns}</small>${spark(x.hist,x.fair)}</summary>${dl(d)}</details>`;
+$('buyList').innerHTML=t.buy.slice(0,12).map(x=>item(x,`Buy ${nf(x.qty)} at up to ${$$(x.top)}`,'+'+$$(x.gain),nf(x.roi*100)+'% return',[['Lowest offer now',$$(x.now)],['Usual price',$$(x.fair)],['Cash needed',$$(x.cost)],['Sold on a normal day',nf(x.vol)],['Gain if resold at the usual price',$$(x.gain),1]])).join('')||empty('Nothing is clearly underpriced right now.');
+$('sellList').innerHTML=t.sell.slice(0,10).map(x=>item(x,`Usually ${$$(x.fair)}`,$$(x.now),'<span class="up">+'+nf(x.above*100)+'%</span>',[['Lowest offer now',$$(x.now)],['Usual price',$$(x.fair)],['Sold on a normal day',nf(x.vol)]])).join('')||empty('No goods are priced well above normal right now.')}
+function build(){const r=M.plan(val('cash')*100,val('plots'));
+$('plan').innerHTML=r.items.length?`<div class="big"><strong>+${$$(r.profit)} a day</strong><p>Costs ${$$(r.cost)}, uses ${r.plots} plots and pays for itself in ${n1(r.cost/r.profit)} days.</p></div>`+r.items.map(({p,k})=>row(`${k} × ${esc(p.b.n)}`,`Making ${esc(p.mat.n)}`+(p.r.ty!==2&&p.planet?` on ${esc(p.planet.n)}`:''),$$(p.profit*k),$$(p.build*k)+' to build',p.profit*k/r.items[0].p.profit/r.items[0].k*100,sums(p))).join('')+r.homes.map(h=>row(`${h.k} × ${esc(h.b.n)}`,'Housing for the new workers','','',null)).join(''):empty('Nothing profitable fits this cash and these plots.');
+const l=M.produce.filter(p=>p.payback&&p.sells).sort((a,b)=>a.payback-b.payback).slice(0,10);$('payList').innerHTML=l.map(p=>row(esc(p.mat.n),where(p),n1(p.payback)+' days',$$(p.capital)+' to build',p.payback/l.at(-1).payback*100,sums(p))).join('')}
+let pts=[],pick;
+function ship(){const at=i=>G.planets.find(p=>p.id==i)||{x:0,y:0},a=at(val('from')),b=at(val('to')),d=Math.hypot(a.x-b.x,a.y-b.y);
+const e=G.emitters.find(x=>x.type==val('emitter')),r=G.reactors.find(x=>x.type==val('reactor'));if(!e||!r)return;
+const s={emptyWeight:val('empty'),emitters:val('emitters'),reactors:val('reactors'),condition:val('cond')/100,boost:val('boost'),emitter:e,reactor:r,capacity:val('capacity')},job={total:val('total'),distance:d,limit:val('limit')};
+if(!(d>0)){$('haul').innerHTML=empty('Those are in the same place, so no fuel is needed.');pts=[];draw();$('whatif').innerHTML='';return}
+const h=GT.haul(s,job),o=h.best||h.fastest,fp=M.buyPrice(r.fuelId),cost=f=>fp?$$(f*fp):n1(f)+' fuel',hr=v=>n1(v)+' h';
+$('haul').innerHTML=`<div class="big">${h.best?'':'<p class="down">Your time limit is too short. This is the fastest option.</p>'}<strong>${o.trips} ${o.trips===1?'trip':'trips'} at ${nf(o.out.p*100)}% power</strong><p>Carry ${n1(o.load)} t each time. It takes ${hr(o.hours)} and burns ${n1(o.fuel)} ${esc(M.mat.get(r.fuelId)?.n||'fuel')}${fp?', about '+$$(o.fuel*fp):''}.</p></div>`+dl([['Distance',n1(d)+' light years'],...(o.trips>1?[['Power flying back empty',nf(o.back.p*100)+'%']]:[]),['Fuel cost per tonne moved',cost(o.fuel/job.total)],['Fastest possible',`${hr(h.fastest.hours)}, ${cost(h.fastest.fuel)}`],['Least fuel possible',`${hr(h.cheapest.hours)}, ${cost(h.cheapest.fuel)}`]]);
+pts=h.front;pick=pts.indexOf(o);draw();
+const c=[-2,-1,0,1,2,4].map(k=>s.emitters+k).filter(n=>n>0).map(n=>{const x=GT.haul({...s,emitters:n,reactors:s.reactors*n/s.emitters,emptyWeight:Math.max(1,s.emptyWeight+(n-s.emitters)*(e.weight+r.weight*s.reactors/s.emitters))},job);return{n,o:x.best}}),mx=Math.max(...c.map(x=>x.o?.fuel||0));
+$('whatif').innerHTML=c.map(x=>row(`${x.n} emitters${x.n===s.emitters?', as now':''}`,x.o?`${x.o.trips} × ${n1(x.o.load)} t at ${nf(x.o.out.p*100)}%`:'Cannot meet the time limit',x.o?cost(x.o.fuel):'Too slow',x.o?hr(x.o.hours):'',x.o?x.o.fuel/mx*100:0)).join('')}
+function draw(){const g=$('chart'),W=g.clientWidth,H=230;if(!W)return;g.setAttribute('viewBox',`0 0 ${W} ${H}`);if(pts.length<2){g.innerHTML='';$('tip').textContent='';return}
+const x0=pts[0].hours,x1=pts.at(-1).hours,ym=pts[0].fuel,X=v=>48+(v-x0)/((x1-x0)||1)*(W-62),Y=v=>H-26-v/ym*(H-44),o=pts[pick];
+g.innerHTML=[0,.5,1].map(t=>`<line x1="48" x2="${W}" y1="${Y(ym*t)}" y2="${Y(ym*t)}" stroke="var(--line)"/><text x="42" y="${Y(ym*t)+4}" text-anchor="end" font-size="13" fill="var(--soft)">${n1(ym*t)}</text>`).join('')+`<text x="48" y="${H-6}" font-size="13" fill="var(--soft)">${n1(x0)} h</text><text x="${W-2}" y="${H-6}" text-anchor="end" font-size="13" fill="var(--soft)">${n1(x1)} h</text><polyline fill="none" stroke="var(--bar)" stroke-width="2" stroke-linejoin="round" points="${pts.map(p=>X(p.hours)+','+Y(p.fuel)).join(' ')}"/><circle cx="${X(o.hours)}" cy="${Y(o.fuel)}" r="6" fill="var(--bar)" stroke="var(--bg)" stroke-width="2"/>`;
+$('tip').textContent=`${n1(o.hours)} h uses ${n1(o.fuel)} fuel: ${o.trips} × ${n1(o.load)} t at ${nf(o.out.p*100)}% power`;
+g.onpointermove=g.onpointerdown=ev=>{const h=x0+(ev.clientX-g.getBoundingClientRect().left-48)/(W-62)*(x1-x0);let b=0;pts.forEach((p,i)=>{if(Math.abs(p.hours-h)<Math.abs(pts[b].hours-h))b=i});if(b!==pick){pick=b;draw()}}}
+function compute(){M=GT.model(G,K,{planet:+val('planet'),basis:val('basis'),bonus:val('bonus'),overhead:val('overhead'),lockTech:val('lockTech'),festive:val('festive'),tech:Object.fromEntries(Object.keys(GT.SPECS).map(k=>[k,val('t'+k)]))});
+const p=M.produce.find(x=>x.sells)||M.produce[0];$('lead').textContent=p?`${p.mat.n} earns the most, ${$$(p.profit)} a day per building`:'No profitable goods found';make();trade();build();ship()}
+const go=()=>{const t=['make','trade','build','ship'].includes(location.hash.slice(1))?location.hash.slice(1):'make';document.querySelectorAll('main section').forEach(s=>s.hidden=s.id!=='s-'+t);document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+t?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));if(t==='ship')draw()};
+addEventListener('hashchange',go);
+$('techs').innerHTML=Object.entries(GT.SPECS).map(([k,n])=>`<label>${n}<input id="t${k}" type="number" min="0" max="100" value="0"></label>`).join('');
+$('more').onclick=()=>{shown+=12;make()};
+document.querySelector('main').addEventListener('input',e=>{if(!G)return;save();const i=e.target.id;if(i==='find'||i==='sells'){shown=12;make()}else if(i==='cash'||i==='plots')build();else if(i==='stake')trade();else if(e.target.closest('#s-ship'))ship();else compute()});
+const ro=new ResizeObserver(()=>draw());ro.observe($('chart'));
+GTLive.load().then(([g,k])=>{G=g;K=k;
+const opt=(v,t)=>`<option value="${esc(v)}">${esc(t)}</option>`,pl=[...g.planets].sort((a,b)=>a.n<b.n?-1:1).map(p=>opt(p.id,p.n)).join('');
+$('planet').insertAdjacentHTML('beforeend',pl);$('from').innerHTML=$('to').innerHTML=pl;const ex=g.planets.find(p=>p.tier===0);if(ex)$('to').value=ex.id;
+$('emitter').innerHTML=g.emitters.map(x=>opt(x.type,x.name||'Type '+x.type)).join('');$('reactor').innerHTML=g.reactors.map(x=>opt(x.type,x.name||'Type '+x.type)).join('');
+for(const[i,v]of Object.entries(saved)){const e=$(i);if(!e)continue;if(e.type==='checkbox')e.checked=!!v;else{const was=e.value;e.value=v;if(e.tagName==='SELECT'&&e.selectedIndex<0)e.value=was}}
+$('fresh').textContent='Live prices from '+new Date(k.at).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});compute();link()}).catch(e=>{console.error(e);$('lead').textContent='The market data did not load';$('fresh').textContent='Reload the page to try again.'});
+const link=async()=>{const k=$('apikey').value.trim();if(!k||!G)return;$('cstat').textContent='Connecting…';try{const c=await GTLive.company(k);try{localStorage.setItem('gt-key',k)}catch{}
+for(const t of c.technologies||[])if($('t'+t.id))$('t'+t.id).value=t.level;$('cash').value=Math.floor(c.cash/100);const s=c.ships?.[0],b=s?.blueprint;if(b){$('emitter').value=b.emitterType;$('reactor').value=b.reactorType;$('emitters').value=b.emittersCount;$('capacity').value=b.cargoCapacity;$('cond').value=Math.round(s.condition*(s.condition<=1.5?100:1))}
+save();compute();$('cstat').textContent=`Connected to ${c.name}. Technology levels, cash and your first ship are filled in.`}catch(e){$('cstat').textContent=e.message}};
+$('connect').onclick=link;$('forget').onclick=()=>{$('apikey').value='';try{localStorage.removeItem('gt-key')}catch{}$('cstat').textContent='Key removed from this browser.'};try{$('apikey').value=localStorage.getItem('gt-key')||''}catch{}
+go()}
+</script></body></html>
