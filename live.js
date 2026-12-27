@@ -12,5 +12,10 @@ const GTLive = (() => {
       emitters: g.shipEmitters.map(e => ({ ...e, name: `${g.materials.find(q => q.id === e.cost)?.name} (${e.maxSpeed} ly/h)` })), reactors: g.shipReactors },
     { at: new Date().toISOString(), mats: m.materials.map(x => ({ id: x.matId, c: x.currentPrice, a: x.avgPrice, o: x.orders.map(o => [o.unitPrice, o.qty, o.cId === 1 ? 1 : 0]), h: x.priceHistory.map(d => [d.date, d.avgPrice, d.qtySold, d.qtyRemaining]) })) }];
   }
-  return { load, company: key => get('/public/company', key) };
+  return { load, company: async key => {
+    const c = await get('/public/company', key);
+    // Keep going without bases or stock if one of them fails.
+    const [bases, warehouses] = await Promise.all(['bases', 'warehouses'].map(p => get('/public/company/' + p, key).catch(e => (console.warn(p, e), null))));
+    return { c, bases, warehouses };
+  } };
 })();

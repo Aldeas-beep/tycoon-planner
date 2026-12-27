@@ -46,6 +46,8 @@
       return best;
     }
 
+    const wagesOf = b => (b.wn || []).reduce((t, n, i) => t + n * workerDay[i], 0);
+    const usual = id => { const m = mk.get(id); return m ? ok(m.a) ?? ok(m.c) : null; };
     const bById = new Map(game.buildings.map(b => [b.id, b]));
     const produce = [];
     for (const r of game.recipes) {
@@ -58,7 +60,7 @@
       const cycles = 1440 / r.t * speed;
       const out = price(r.out[0]), inputs = sum(r.in); if (out == null || inputs == null) continue;
       const units = cycles * r.out[1];
-      const wages = (b.wn || []).reduce((t, n, i) => t + n * workerDay[i], 0);
+      const wages = wagesOf(b);
       const build = construction(b, at.planet);
       // 100% to 0% condition in 40 days at full speed; faster than 100% does not wear faster.
       const repair = (build || 0) / REPAIR_DAYS * Math.min(1, speed);
@@ -115,7 +117,7 @@
       }
       return { ...best, items: [...best.count].map(([p, k]) => ({ p, k })).sort((a, b) => b.p.profit * b.k - a.p.profit * a.k) };
     }
-    return { price, buyPrice, mat, produce, trades, plan, housing, workerDay, unpriced };
+    return { usual, wages: wagesOf, price, buyPrice, mat, produce, trades, plan, housing, workerDay, unpriced };
   }
 
   // Ships. power is 0.2 to 1. ship: {emptyWeight, emitters, reactors, condition, boost, emitter, reactor}

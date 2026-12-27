@@ -1,0 +1,42 @@
+import './engine.js'; import assert from 'node:assert/strict'; import test from 'node:test';
+const day = (p, q) => Array.from({ length: 7 }, (_, i) => ['2026-12-' + (20 + i), p, q, 100]);
+const M = (id, p, q, o = [[p, 1000, 0]]) => ({ id, c: o[0][0], a: p, o, h: day(p, q) });
+const game = { materials: [1, 2, 3, 4].map(id => ({ id, n: 'M' + id, w: 1 })),
+  recipes: [{ id: 1, b: 1, ty: 2, t: 60, in: [[1, 2]], out: [2, 1] }, { id: 2, b: 2, ty: 1, t: 60, in: [], out: [1, 1] }],
+  buildings: [{ id: 1, n: 'Plant', cm: [[4, 10]], wn: [100, 0, 0, 0], wh: [0, 0, 0, 0], sp: 2, tier: 1 }, { id: 2, n: 'Mine', cm: [[4, 4]], wn: [50, 0, 0, 0], wh: [0, 0, 0, 0], sp: 4, tier: 1 }, { id: 3, n: 'Home', cm: [[4, 2]], wn: [0, 0, 0, 0], wh: [100, 0, 0, 0], sp: 1, tier: 1 }],
+  workers: [{ ty: 1, cons: [[3, 10, 1]] }], planets: [{ id: 9, n: 'P', mats: [[1, 200]], fert: 0, tier: 1 }] };
+const market = { mats: [M(1, 100, 1e4), M(2, 1000, 1000), M(3, 500, 1e4), M(4, 2000, 1e4)] };
+test('production profit by hand', () => {
+  const p = GT.model(game, market, { tech: { 2: 2 } }).produce.find(x => x.id === 1);
+  // 26.4 cycles; revenue 26400; inputs 5280; food 100/1000*10*500=500; repair 20000/40=500
+  assert.ok(Math.abs(p.units - 26.4) < 1e-9); assert.ok(Math.abs(p.profit - (26400 - 5280 - 500 - 500)) < 1e-6); assert.equal(p.capital, 24000);
+});
+test('extraction uses abundance', () => assert.equal(GT.model(game, market).produce.find(x => x.id === 2).units, 48));
+test('plan respects cash, plots and market share', () => {
+  const m = GT.model(game, market), r = m.plan(200000, 6);
+  assert.ok(r.cost <= 200000 && r.plots <= 6 && r.profit > 0);
+  for (const { p, k } of r.items) assert.ok(p.units * k <= p.volume * .25);
+});
+test('trade walks the order book and stops at the Fed price', () => {
+  const mk = { mats: [M(1, 100, 50, [[80, 30, 0], [90, 100, 0], [96, 5, 0]])] };
+  let t = GT.model(game, mk).trades().buy[0]; assert.equal(t.qty, 50); assert.equal(t.gain, 30 * 20 + 20 * 10);
+  mk.mats[0].o = [[80, 30, 0], [85, 1e6, 1]]; t = GT.model(game, mk).trades().buy[0]; assert.equal(t.fair, 85); assert.equal(t.qty, 0 + 0 + (80 <= 85 * .95 ? 30 : 0));
+});
+test('flight matches the wiki formulas', () => {
+  const s = { emptyWeight: 500, emitters: 4, reactors: 1, emitter: { acceleration: 10, maxSpeed: 20 }, reactor: { fuelConsumption: 7 }, capacity: 1500 };
+  const f = GT.flight(s, 1500, 100, .5); // ratio 1: ta 2h, da 20, cruise 80/20=4 -> 6h /4
+  assert.equal(f.hours, 1.5); assert.ok(Math.abs(f.fuel - 7 / .7 * 6) < 1e-9);
+  const h = GT.haul(s, { total: 3000, distance: 100, limit: 6 }); assert.ok(h.best.hours <= 6 && h.best.fuel >= h.cheapest.fuel && h.best.fuel <= h.fastest.fuel);
+});
+await import('./company.js');
+test('company advice: switch, idle, stock run-out', () => {
+  const g = structuredClone(game); g.recipes.push({ id: 3, b: 1, ty: 2, t: 60, in: [], out: [3, 4] });
+  const base = { id: 1, name: 'B', planetId: 9, warehouseId: 5, buildingSlots: [{ id: 1, status: 2, building: { type: 1, level: 2, cond: .5, task: { rId: 3 } } }, { id: 2, status: 2, building: { type: 1, level: 1, cond: 1, task: null } }, { id: 3, status: 1 }],
+    workforce: { workersNeeded: [300], workersCount: [300], workersSatisfaction: [1], consumptionMaterials: [{ matId: 3, rate: 10 }] } };
+  const a = GTCompany.analyse(g, market, { tech: {} }, [base], [{ id: 5, type: 1, mats: [{ id: 1, am: 48 }] }]), b = a.bases[0];
+  const p = GT.model(g, market, { planet: 9 }).produce, x3 = p.find(q => q.id === 3);
+  const run = b.lines.find(l => l.busy), idle = b.lines.find(l => !l.busy);
+  assert.equal(b.free, 1); assert.ok(Math.abs(run.eff - .7) < 1e-9);
+  assert.ok(Math.abs(run.profit - ((x3.revenue - x3.supplies - x3.repair) * .7 - x3.wages) * 2) < 1e-6);
+  assert.equal(idle.profit, -500); assert.ok(idle.gain > 0); assert.equal(a.worth, 4800);
+});
