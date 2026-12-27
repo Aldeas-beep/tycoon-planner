@@ -55,23 +55,49 @@ test('ship design keeps to the payback rule', () => {
 test('efficiency floor from update 23', () => { const s = { emptyWeight: 1, emitters: 1, reactors: 1, emitter: { acceleration: 1, maxSpeed: 9 }, reactor: { type: 3, fuelConsumption: 1 } };
   assert.equal(GT.flight(s, 0, 9, 1).fuel, GT.flight(s, 0, 9, .5).fuel); });
 
+const flat = (perDay, rate) => ({ perDay, plan: n => ({ cost: n * rate, ships: [] }) }), near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
+const B = (rId, type, level) => ({ status: 2, building: { type, level, cond: 1, task: rId && { rId } } });
+const wf = (n, mats = []) => ({ workersNeeded: [n], workersCount: [n], workersSatisfaction: [1], consumptionMaterials: mats });
+const adds = l => near(l.sales - l.inputs.reduce((t, i) => t + i.cost, 0) - l.wages - l.repair - l.shipOut - l.shipIn, l.profit);
 test('shipping: own supply is not shipped, sums add up', () => {
-  const g = structuredClone(game); g.planets[0].tier = 1;
-  const B = (rId, type, level) => ({ status: 2, building: { type, level, cond: 1, task: { rId } } });
-  const base = { id: 1, planetId: 9, buildingSlots: [B(1, 1, 1), B(2, 2, 1)], workforce: { workersNeeded: [150], workersCount: [150], workersSatisfaction: [1], consumptionMaterials: [] } };
-  let seen; const a = GTCompany.analyse(g, market, { tech: {} }, [base], [], (p, out, back) => (seen = [out, back], { rate: 10 })).bases[0];
   // plant makes 24 of M2 from 48 of M1; the mine makes exactly 48 of M1, so only M2 leaves
-  assert.deepEqual(seen, [24, 0]);
-  const plant = a.lines.find(l => l.now.id === 1), mine = a.lines.find(l => l.now.id === 2);
-  assert.equal(plant.sum.shipOut, 240); assert.equal(plant.sum.inputs[0].tons, 0); assert.equal(mine.sum.outTons, 0);
-  assert.ok(Math.abs(plant.sum.shipIn - 100 / 1000 * 10 * 10) < 1e-9);
-  const s = plant.sum; assert.ok(Math.abs(s.sales - s.inputs[0].cost - s.wages - s.repair - s.shipOut - s.shipIn - plant.profit) < 1e-6);
+  const a = GTCompany.analyse(game, market, { tech: {} }, [{ id: 1, planetId: 9, buildingSlots: [B(1, 1, 1), B(2, 2, 1)], workforce: wf(150) }], [], () => flat(1e6, 10)).bases[0];
+  near(a.day.outT, 24); near(a.day.inT, 0); near(a.day.rate, 10); const plant = a.lines.find(l => l.now.id === 1), mine = a.lines.find(l => l.now.id === 2);
+  near(plant.sum.shipOut, 240); near(plant.sum.inputs[0].tons, 0); near(mine.sum.outTons, 0); adds(plant.sum); adds(mine.sum);
 });
-test('freight picks the cheaper ship and adds ships when one is too slow', () => {
-  const e = { type: 1, acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10 }, r = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 400, fuelId: 1 }, d = (name, capacity, n) => ({ name, capacity, emitters: n, reactors: n, emitter: { ...e, cost: 2 }, reactor: { ...r, cost: 2 } });
-  const price = () => 1000, P = GTDesign.PARTS, f = (out, ships) => GTDesign.freight(ships, { distance: 40, out, back: 0 }, P, price);
-  const small = f(50, [d('A', 400, 2), d('B', 400, 6)]); assert.equal(small.ships.length, 1); assert.ok(small.keepsUp);
-  const alone = ['A', 'B'].map((n, i) => f(50, [d(n, 400, i ? 6 : 2)]).rate); assert.equal(small.rate, Math.min(...alone));
-  assert.equal(f(1e6, [d('A', 400, 2)]).keepsUp, false); assert.equal(f(50, []), null);
-  assert.ok(f(1200, [d('A', 400, 2), d('B', 400, 2)]).ships.length === 2);
+test('worker supplies take ship space first, then inputs limit production', () => {
+  // plant alone needs 48 t of M1 a day; workers need 10 t of M3; ships bring 34 t
+  const base = { id: 1, planetId: 9, buildingSlots: [B(1, 1, 1)], workforce: wf(100, [{ matId: 3, rate: 10 }]) }, run = K => GTCompany.analyse(game, market, { tech: {} }, [base], [], () => flat(K, 1)).bases[0];
+  const a = run(34); near(a.lines[0].ship, .5); near(a.day.supT, 10); near(a.day.inT, 34); near(a.lines[0].sum.units, 12); near(a.lines[0].sum.wages, 500); adds(a.lines[0].sum);
+  near(run(1000).lines[0].ship, 1); near(run(5).lines[0].ship, 0);
+});
+test('goods that cannot leave are not made', () => {
+  const a = GTCompany.analyse(game, market, { tech: {} }, [{ id: 1, planetId: 9, buildingSlots: [B(2, 2, 2)], workforce: wf(100) }], [], () => flat(24, 1)).bases[0]; // could make 96 t
+  near(a.lines[0].ship, .25); near(a.day.outT, 24); adds(a.lines[0].sum);
+});
+test('a short local supply also slows what depends on it', () => {
+  const g = structuredClone(game); g.recipes.push({ id: 4, b: 2, ty: 2, t: 60, in: [[4, 1]], out: [1, 2] }); // makes M1 from shipped M4
+  const a = GTCompany.analyse(g, market, { tech: {} }, [{ id: 1, planetId: 9, buildingSlots: [B(4, 2, 1), B(1, 1, 1)], workforce: wf(150) }], [], () => flat(12, 1)).bases[0], up = a.lines.find(l => l.now.id === 4), down = a.lines.find(l => l.now.id === 1);
+  assert.ok(up.ship < 1 && down.ship < 1 && a.day.inT <= 12 + 1e-6 && a.day.outT <= 12 + 1e-6); near(down.sum.inputs[0].q, 48 * down.ship);
+});
+test('dispatch interval and sleep', () => {
+  const L = GTDesign.legsPerDay; near(L(1.33, 1, 0), 12); near(L(2, 1, 0), 12); near(L(1.33, 1, 10), 7); near(L(5, 1, 10), 3); near(L(30, 1, 10), 3 / 4); near(L(14, 1, 10), 1); near(L(.2, 1, 10), 14);
+});
+test('fleet uses the cheapest ships first and its cost is never above any single choice', () => {
+  const e = { acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10, type: 1, cost: 2 }, q = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 400, fuelId: 1, cost: 2 }, d = (name, capacity, n) => ({ name, capacity, emitters: n, reactors: n, emitter: e, reactor: q }), price = () => 1000;
+  const f = (ships, o = {}) => GTDesign.fleet(ships, { distance: 40, interval: 1, sleep: 10, ...o }, GTDesign.PARTS, price), A = d('A', 400, 2), C = d('C', 400, 6), both = f([A, C]);
+  near(both.perDay, f([A]).perDay + f([C]).perDay); near(f([A], { share: .5 }).perDay, f([A]).perDay / 2);
+  assert.ok(both.plan(50).cost <= Math.min(f([A]).plan(50).cost, f([C]).plan(50).cost) + 1e-6); assert.equal(both.plan(50).ships.length, 1); assert.equal(both.plan(both.perDay).ships.length, 2);
+  assert.ok(f([A], { sleep: 0 }).perDay > f([A]).perDay); assert.equal(f([]), null);
+  let last = 0; for (let n = 0; n <= 10; n++) { const c = both.plan(both.perDay * n / 10).cost; assert.ok(c >= last); last = c; }
+});
+
+test('limits hold for many mixes, and every sum adds up', () => {
+  const g = structuredClone(game); g.recipes.push({ id: 4, b: 2, ty: 2, t: 60, in: [[4, 1]], out: [1, 2] });
+  const works = [[B(2, 2, 3), B(1, 1, 2)], [B(4, 2, 1), B(1, 1, 3)], [B(2, 2, 1), B(1, 1, 1), B(1, 1, 1)], [B(4, 2, 5), B(0, 1, 1), B(1, 1, 1)]];
+  for (const buildingSlots of works) { let last = -1; for (const K of [0, 3, 8, 20, 40, 90, 200, 1e6]) {
+    const a = GTCompany.analyse(g, market, { tech: {} }, [{ id: 1, planetId: 9, buildingSlots, workforce: wf(300, [{ matId: 3, rate: 6 }]) }], [], () => flat(K, 2)).bases[0], d = a.day;
+    assert.ok(d.outT <= K + 1e-5 && d.inT <= K + 1e-5, `K ${K}: out ${d.outT} in ${d.inT}`); a.lines.forEach(l => { adds(l.sum); assert.ok(l.ship >= 0 && l.ship <= 1 + 1e-9); });
+    near(d.lines.reduce((t, l) => t + l.shipOut + l.shipIn, 0), d.trip.cost); assert.ok(d.outT >= last - 1e-5); last = d.outT;
+  } }
 });
