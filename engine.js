@@ -17,8 +17,9 @@
     const sum = (list, f = price) => { let t = 0; for (const [id, am] of list) { const p = f(id); if (p == null) return null; t += p * am; } return t; };
 
     // Cost of keeping 1 worker of each type supplied for a day (amounts are per 1,000 workers).
-    const workerDay = [0, 0, 0, 0], unpriced = [];
+    const workerDay = [0, 0, 0, 0], workerTons = [0, 0, 0, 0], unpriced = [];
     for (const w of game.workers) for (const [id, am] of w.cons) {
+      workerTons[w.ty - 1] += (mat.get(id)?.w || 0) * am / 1000 * (1 + s.overhead / 100);
       const p = price(id); if (p == null) unpriced.push(id); else workerDay[w.ty - 1] += p * am / 1000 * (1 + s.overhead / 100);
     }
 
@@ -117,7 +118,7 @@
       }
       return { ...best, items: [...best.count].map(([p, k]) => ({ p, k })).sort((a, b) => b.p.profit * b.k - a.p.profit * a.k) };
     }
-    return { usual, wages: wagesOf, price, buyPrice, mat, produce, trades, plan, housing, workerDay, unpriced };
+    return { usual, wages: wagesOf, supplyTons: b => (b.wn || []).reduce((t, n, i) => t + n * workerTons[i], 0), price, buyPrice, mat, produce, trades, plan, housing, workerDay, unpriced };
   }
 
   // Ships. power is 0.2 to 1. ship: {emptyWeight, emitters, reactors, condition, boost, emitter, reactor}

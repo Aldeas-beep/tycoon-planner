@@ -18,7 +18,7 @@
   // Cheapest power for each leg that still moves the daily tonnage with one ship.
   function run(d, job, parts, price) {
     const fuelPrice = price(d.reactor.fuelId); if (fuelPrice == null || !(job.distance > 0)) return null;
-    const s = { ...d, emptyWeight: emptyWeight(d, parts), condition: 1, boost: job.boost || 1 };
+    const s = { ...d, emptyWeight: d.empty || emptyWeight(d, parts), condition: 1, boost: job.boost || 1 };
     const back = d.capacity * job.backLoad, tank = d.reactors * d.reactor.fuelCapacity;
     const legs = load => POWERS.map(p => ({ p, ...GT.flight(s, load, job.distance, p) })).filter(f => f.fuel <= tank);
     const out = legs(d.capacity), ret = legs(back), limit = 24 * d.capacity / job.perDay;
@@ -58,5 +58,18 @@
     const paying = all.filter(r => r.save > 0).sort((a, b) => a.days - b.days)[0] || null;
     return { now, best: fits[0] || null, value, options: pick.slice(0, 5), nearest: paying, leastFuel: [...all].sort(near)[0] || null, cheapest: [...all].sort((a, b) => a.cost - b.cost)[0] || null };
   }
-  root.GTDesign = { PURPOSES, PARTS, run, design, emptyWeight, hullFrom, buildCost, reactorsFor };
+  // Cost per tonne moved (either way) between a base and the exchange, using the fewest and
+  // cheapest of the player's own ships that can carry it all. Counts fuel and ship repairs.
+  function freight(ships, { distance, out, back, boost }, parts, price) {
+    const heavy = Math.max(out, back, 1), moved = Math.max(out + back, 1), job = { distance, backLoad: Math.min(out, back) / heavy, boost, countRepairs: true };
+    if (!(distance > 0)) return { rate: 0, ships: [], keepsUp: true };
+    if (!ships.length) return null;
+    for (let k = 1; k <= ships.length; k++) {
+      const runs = ships.map(d => ({ d, r: run(d, { ...job, perDay: heavy / k }, parts, price) })).filter(x => x.r).sort((a, b) => b.r.keepsUp - a.r.keepsUp || a.r.runPerT - b.r.runPerT).slice(0, k);
+      if (!runs.length) return null;
+      const keepsUp = runs.length === k && runs.every(x => x.r.keepsUp);
+      if (keepsUp || k === ships.length) return { rate: runs.reduce((t, x) => t + x.r.runPerT, 0) / runs.length * heavy / moved, ships: runs.map(x => ({ ...x.r, name: x.d.name })), keepsUp, trips: runs.reduce((t, x) => t + heavy / runs.length / x.d.capacity, 0) };
+    }
+  }
+  root.GTDesign = { freight, PURPOSES, PARTS, run, design, emptyWeight, hullFrom, buildCost, reactorsFor };
 })(typeof window === 'undefined' ? globalThis : window);
