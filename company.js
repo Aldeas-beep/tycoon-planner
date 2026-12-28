@@ -75,6 +75,26 @@
       idle: works.filter(w => !w.busy).length, unknown: works.filter(w => w.busy && !w.p).length, slow: works.some(w => w.p && w.eff < 0.995) };
   }
 
+  // Production orders. The player can't choose which building makes what: a free building takes the first
+  // order in its type's list, and that order moves to the back. So every order gets the same number of
+  // batches, and its share of the buildings' time follows how long one batch takes.
+  const batch = p => p.r.t / p.speed;
+  const poolWorks = (pool, list) => { // list: one entry per order slot, repeats allowed
+    if (!list.length) return [{ t: pool.t, level: pool.level, eff: pool.eff, p: null, busy: false, cond: pool.cond }];
+    const time = list.reduce((t, p) => t + batch(p), 0), byGood = new Map(); for (const p of list) plus(byGood, p, batch(p) / time);
+    return [...byGood].map(([p, share]) => ({ t: pool.t, level: pool.level * share, share, eff: pool.eff, p, busy: true, cond: pool.cond }));
+  };
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  // Every different mix of up to `slots` orders. Mixes with the same proportions count once.
+  function allMixes(goods, slots) {
+    const out = [], walk = (i, left, counts) => {
+      if (i === goods.length) { if (left < slots && counts.reduce(gcd, 0) === 1) out.push(counts.flatMap((c, n) => Array(c).fill(goods[n]))); return; }
+      for (let c = 0; c <= left; c++) walk(i + 1, left - c, [...counts, c]);
+    };
+    walk(0, slots, []); return out;
+  }
+  const mixCount = (goods, slots) => { let c = 1; for (let i = 1; i <= slots; i++) c = c * (goods + i) / i; return c; };
+
   // setup.start is the new company speed bonus, already part of setup.bonus. `later` is the cargo once it ends.
   // fleetFor(planet, share) gives the ships' capacity on a route, or null when shipping is not counted.
   function analyse(game, market, setup, bases, warehouses, fleetFor = () => null) {
@@ -90,44 +110,72 @@
         works.push({ t, level: x.level, eff: avg(t.wn.map((n, i) => (n ? staffed(i) : null)).filter(v => v != null)) * Math.min(1, cond(x) + 0.2), p, busy: !!x.task, cond: cond(x), key: `${x.type}/${x.task?.rId || 0}` });
       }
       const rates = new Map(); for (const c of wf?.consumptionMaterials || []) plus(rates, c.matId, c.rate);
-      return { b, planet, m, works, rates };
+      const orders = new Map(), recipes = new Map(game.recipes.map(r => [r.id, r]));
+      for (const o of b.productionOrders || []) { const r = recipes.get(o.rId); if (r && o.amt !== 0) orders.set(r.b, [...(orders.get(r.b) || []), byRecipe.get(o.rId) || null]); }
+      const pools = new Map();
+      for (const w of works) { const x = pools.get(w.t.id) || { t: w.t, raw: [] }; x.raw.push(w); pools.set(w.t.id, x); }
+      for (const x of pools.values()) {
+        x.level = x.raw.reduce((t, w) => t + w.level, 0); x.eff = x.raw.reduce((t, w) => t + w.level * w.eff, 0) / (x.level || 1); x.cond = Math.min(...x.raw.map(w => w.cond));
+        const list = orders.get(x.t.id) || []; x.orders = list.length && list.every(Boolean) ? list : null;
+        x.known = !!x.orders || (!list.length && x.raw.every(w => w.p || !w.busy)); x.works = x.orders ? poolWorks(x, x.orders).map(w => ({ ...w, key: `${x.t.id}/${w.p.id}` })) : x.raw;
+      }
+      return { b, planet, m, works: [...pools.values()].flatMap(x => x.works), rates, pools };
     });
     // Ships are shared between bases by how much of their time each base asks for.
     const asks = ready.map(({ planet, m, works, rates }) => { const f = planet && fleetFor(planet, 1); if (!f || !isFinite(f.perDay)) return 0; const s = simulate(m, works, rates, { perDay: Infinity, plan: () => ({ cost: 0, ships: [] }) }); return Math.max(0.05, Math.max(s.outT, s.inT) / f.perDay); });
     const asked = asks.reduce((a, c) => a + c, 0) || 1;
-    const out = ready.map(({ b, planet, m, works, rates }, n) => {
+    const out = ready.map(({ b, planet, m, works, rates, pools }, n) => {
       const fleet = planet ? fleetFor(planet, asks[n] / asked || 1) : null, now = simulate(m, works, rates, fleet), groups = new Map();
       works.forEach((w, j) => { const g = groups.get(w.key) || { type: w.t, now: w.p, busy: w.busy, known: !!w.p || !w.busy, at: [] }; g.at.push(j); groups.set(w.key, g); });
       const lines = [...groups.values()].map(g => {
-        const mine = g.at.map(j => works[j]), sum = total(g.at.map(j => now.lines[j])), options = [];
-        // Try each other good, moving one more building at a time (lowest level first), and rework the
-        // whole base each time, since ships and goods are shared. `steps` are the changes one by one.
-        const order = [...g.at].sort((x, y) => works[x].level - works[y].level);
-        if (g.known) for (const p of m.produce) {
-          if (p.b.id !== g.type.id || p === g.now || p.tech > (setup.tech?.[p.b.sp] || 0) || (!setup.festive && p.mat.ty === 15) || !(p.volume > 0)) continue;
-          const steps = []; let before = now;
-          for (let n = 1; n <= order.length; n++) {
-            const moved = order.slice(0, n), s = simulate(m, works.map((w, j) => (moved.includes(j) ? { ...w, p } : w)), rates, fleet);
-            if (moved.reduce((t, j) => t + s.lines[j].units, 0) > p.volume * GT.MARKET_SHARE) break;
-            steps.push({ level: works[order[n - 1]].level, gain: s.profit - before.profit, total: s.profit - now.profit, change: change(m, before, s), slowest: Math.min(...s.lines.filter(l => l.p).map(l => l.k)) }); before = s;
-          }
-          if (!steps.length) continue;
-          const top = steps.reduce((a, c, n) => (c.total > steps[a].total ? n : a), 0);
-          options.push({ p, steps, first: steps[0].gain, count: steps[top].total > 0 ? top + 1 : 0, base: steps[top].total });
+        const mine = g.at.map(j => works[j]), sum = total(g.at.map(j => now.lines[j]));
+        return { ...g, sum, share: mine[0].share ?? null, count: mine.length, levels: mine.reduce((t, w) => t + w.level, 0), eff: avg(mine.map(w => w.eff)), cond: Math.min(...mine.map(w => w.cond)), ship: avg(g.at.map(j => now.lines[j].k)), profit: sum.profit };
+      }).sort((a, c) => c.profit / c.levels - a.profit / a.levels);
+
+      // Best orders. Every try reworks the whole base, since ships and goods are shared.
+      const slots = Math.max(1, Math.round(setup.slots || 4)), all = [...pools.values()];
+      const base = lists => { const w = all.flatMap(x => (lists.has(x) ? poolWorks(x, lists.get(x)) : x.works)); return simulate(m, w, rates, fleet); };
+      // A mix may not flood the market, unless the base already sells that much of the good.
+      const sells = s => [...s.out].every(([id, q]) => { const p = m.produce.find(p => p.r.out[0] === id); return !(q > 1e-6) || !p || q <= Math.max(p.volume * GT.MARKET_SHARE, get(now.out, id)) + 1e-6; });
+      const types = all.map(x => {
+        const own = lines.filter(l => l.type.id === x.t.id), one = own.find(l => l.now), type1 = { x, type: x.t, count: x.raw.length, levels: x.level, eff: x.eff, cond: x.cond, known: x.known, orders: x.orders, lines: own, profit: own.reduce((t, l) => t + (l.known ? l.profit : 0), 0),
+          productivity: one ? one.eff * one.now.speed / (setup.start || 1) / one.now.abundance : null, mixes: [], swaps: [], best: null };
+        if (!x.known) return type1;
+        const goods = m.produce.filter(p => p.b.id === x.t.id && !(p.tech > (setup.tech?.[p.b.sp] || 0)) && (setup.festive || p.mat.ty !== 15) && p.volume > 0), seen = new Map();
+        const key = l => { const c = new Map(); l.forEach(p => plus(c, p.id, 1)); const d = [...c.values()].reduce(gcd, 0); return [...c].map(([id, n]) => id + ':' + n / d).sort().join(); };
+        const score = list => { const k = key(list); if (!seen.has(k)) { const s = base(new Map([[x, list]])); seen.set(k, { list, s, gain: s.profit - now.profit, ok: sells(s) }); } return seen.get(k); };
+        if (mixCount(goods.length, slots) <= 1500) allMixes(goods, slots).forEach(score);
+        else { // too many to try them all: improve one slot at a time from several starts
+          const starts = [...(x.orders ? [x.orders.slice(0, slots)] : []), ...goods.map(p => [p])].map(score).filter(r => r.ok).sort((a, c) => c.gain - a.gain).slice(0, 5);
+          for (let r of starts) for (;;) { const l = r.list, near = goods.flatMap(p => [...(l.length < slots ? [[...l, p]] : []), ...l.map((_, i) => l.map((q, n) => (n === i ? p : q)))]).concat(l.length > 1 ? l.map((_, i) => l.filter((_, n) => n !== i)) : []); const top = near.map(score).filter(r => r.ok).sort((a, c) => c.gain - a.gain)[0]; if (!top || top.gain <= r.gain + 1e-6) break; r = top; }
         }
-        options.sort((a, c) => c.first / c.steps[0].level - a.first / a.steps[0].level);
-        const top = options.reduce((a, c) => (c.base > (a?.base || 0) ? c : a), null);
-        return { ...g, sum: { ...sum, base: 0 }, count: mine.length, levels: mine.reduce((t, w) => t + w.level, 0), eff: avg(mine.map(w => w.eff)), cond: Math.min(...mine.map(w => w.cond)), ship: avg(g.at.map(j => now.lines[j].k)), profit: sum.profit, options, best: top ? top.p : g.now, gain: top ? top.base : 0, move: top ? top.count : 0 };
-      }).sort((a, c) => c.gain - a.gain || c.profit - a.profit);
+        type1.mixes = [...seen.values()].filter(r => r.ok).sort((a, c) => c.gain - a.gain || a.list.length - c.list.length);
+        if (x.orders) {
+          const l = x.orders, done = new Set();
+          const tries = [...(l.length < slots ? goods.map(p => ({ from: null, to: p, list: [...l, p] })) : []), ...l.flatMap((q, i) => goods.filter(p => p !== q).map(p => ({ from: q, to: p, list: l.map((o, n) => (n === i ? p : o)) })))];
+          for (const t of tries) { const id = `${t.from?.id}>${t.to.id}`; if (done.has(id)) continue; done.add(id); const r = score(t.list); if (r.ok) type1.swaps.push({ ...t, gain: r.gain, change: change(m, now, r.s), slowest: Math.min(...r.s.lines.filter(w => w.p).map(w => w.k)) }); }
+          type1.swaps.sort((a, c) => c.gain - a.gain);
+        }
+        type1.best = type1.mixes[0]?.gain > 0 ? type1.mixes[0] : null;
+        return type1;
+      }).sort((a, c) => (c.best?.gain || 0) - (a.best?.gain || 0) || c.profit - a.profit);
+      // Then all building types together, because one type's goods feed another.
+      const lists = new Map(); let top = now;
+      for (let pass = 0; pass < 4; pass++) {
+        let moved = false;
+        for (const t of types) for (const r of t.mixes.slice(0, 40)) { const next = new Map(lists).set(t.x, r.list), s = base(next); if (s.profit > top.profit + 1 && sells(s)) { top = s; lists.set(t.x, r.list); moved = true; } }
+        if (!moved) break;
+      }
+      const plan = { gain: top.profit - now.profit, change: change(m, now, top), lists: types.filter(t => lists.has(t.x)).map(t => ({ type: t.type, from: t.orders, list: lists.get(t.x) })), slowest: Math.min(1, ...top.lines.filter(w => w.p).map(w => w.k)) };
       const use = new Map(rates); now.lines.forEach(l => { if (!l.p) return; for (const i of l.inputs) plus(use, i.mat.id, i.q); plus(use, l.p.r.out[0], -l.units); });
       const store = b.warehouse?.mats ? b.warehouse : wh.get(b.warehouseId), stock = new Map((store?.mats || []).map(x => [x.id, x.am]));
       const low = store ? [...use].filter(([, v]) => v > 1e-6).map(([id, v]) => ({ mat: mat.get(id) || { n: '#' + id }, perDay: v, stock: get(stock, id), days: get(stock, id) / v })).filter(x => x.days < 3).sort((a, c) => a.days - c.days) : [];
-      return { id: b.id, name: b.name || planet?.n || 'Base', planet, planetId: b.planetId, free: (b.buildingSlots || []).filter(s => s.status === 1 && !s.building).length, lines, low, stockKnown: !!store, day: now, need: cargo(m, works, rates), later: setup.start > 1 ? cargo(m, works.map(w => ({ ...w, eff: w.eff / setup.start })), rates) : null, ship: fleet, profit: lines.reduce((t, l) => t + (l.known ? l.profit : 0), 0), gain: Math.max(0, ...lines.map(l => l.gain)) };
+      return { id: b.id, name: b.name || planet?.n || 'Base', planet, planetId: b.planetId, free: (b.buildingSlots || []).filter(s => s.status === 1 && !s.building).length, lines, types, plan, low, stockKnown: !!store, day: now, need: cargo(m, works, rates), later: setup.start > 1 ? cargo(m, works.map(w => ({ ...w, eff: w.eff / setup.start })), rates) : null, ship: fleet, profit: lines.reduce((t, l) => t + (l.known ? l.profit : 0), 0), gain: plan.gain };
     });
     const all = new Map(), atEx = new Map();
     for (const w of warehouses) for (const x of w.mats || []) { plus(all, x.id, x.am); if (w.type === 3) plus(atEx, x.id, x.am); }
     const stock = [...all].map(([id, am]) => ({ mat: mat.get(id) || { n: '#' + id }, am, atEx: get(atEx, id), usual: any.usual(id), now: any.buyPrice(id) })).map(x => ({ ...x, value: x.am * (x.usual || 0) })).sort((a, b) => b.value - a.value);
     return { bases: out, stock, worth: stock.reduce((t, x) => t + x.value, 0) };
   }
-  root.GTCompany = { analyse, simulate, cargo };
+  root.GTCompany = { analyse, simulate, cargo, poolWorks, allMixes };
 })(typeof window === 'undefined' ? globalThis : window);

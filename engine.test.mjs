@@ -38,7 +38,7 @@ test('company advice: switch, idle, stock run-out', () => {
   assert.equal(b.ship, null); const run = b.lines.find(l => l.busy), idle = b.lines.find(l => !l.busy);
   assert.equal(b.free, 1); assert.ok(Math.abs(run.eff - .7) < 1e-9);
   assert.ok(Math.abs(run.profit - ((x3.revenue - x3.supplies - x3.repair) * .7 - x3.wages) * 2) < 1e-6);
-  assert.equal(idle.profit, -500); assert.ok(idle.gain > 0); assert.equal(a.worth, 4800);
+  assert.equal(idle.profit, -500); assert.ok(b.gain > 0 && b.types.find(t => t.type.id === 1).best.gain > 0); assert.equal(a.worth, 4800);
 });
 
 await import('./design.js');
@@ -221,19 +221,29 @@ test('when the current ship cannot do the job, no dearer design would pay back i
   near(two.refit, 2 * GTDesign.refitCost(base, two.d, GTDesign.PARTS, i => P[i])); assert.ok(!D({ perDay: 100 }).fresh);
 });
 
-test('switching is worked out one building at a time, for the whole base', () => {
-  const g = structuredClone(game), mk = structuredClone(market); g.recipes.push({ id: 4, b: 2, ty: 2, t: 60, in: [[1, 4]], out: [1, 3] });
-  for (const K of [30, 100, 1e6]) for (const slots of [[B(2, 2, 3), B(2, 2, 1), B(2, 2, 2)], [B(2, 2, 1), B(1, 1, 2)], [B(4, 2, 1), B(2, 2, 2), B(2, 2, 1)]]) {
-    const run = buildingSlots => GTCompany.analyse(g, mk, { tech: {} }, [{ id: 1, planetId: 9, buildingSlots, workforce: wf(300, [{ matId: 3, rate: 2 }]) }], [], () => flat(K, 2)).bases[0], a = run(slots);
-    for (const l of a.lines) {
-      for (const o of l.options) {
-        near(o.steps.reduce((t, x) => t + x.gain, 0), o.steps.at(-1).total); assert.deepEqual(o.steps.map(x => x.level), [...o.steps.map(x => x.level)].sort((x, y) => x - y));
-        for (const x of o.steps) near(x.change.goods.reduce((t, q) => t + q.money, 0) + x.change.supplies + x.change.repair + x.change.shipping, x.gain);
-        assert.ok(l.gain >= Math.max(...o.steps.map(x => x.total)) - 1e-6); // a switch that pays is never missed
-        // The first step equals really changing just that building.
-        const at = slots.map((s, i) => [s, i]).filter(([s]) => s.building.type === l.type.id && s.building.task.rId === l.now.id).sort((x, y) => x[0].building.level - y[0].building.level)[0][1];
-        const next = structuredClone(slots); next[at].building.task.rId = o.p.id; near(run(next).day.profit - a.day.profit, o.first);
-      }
-    }
+test('orders share the buildings as the queue does in the game', () => {
+  const P = (id, t) => ({ id, speed: 1.5, r: { t } }), A = P(1, 45), K = P(2, 105), C = P(3, 60), levels = [3, 3, 2, 2, 2, 2, 2], eff = [1, .99, 1, 1, .98, 1, 1];
+  for (const list of [[A, K], [A, A, K, K], [A, K, K, K], [A, A, A, K], [A, K, C, C], [K]]) {
+    // a free building takes the first order, which then moves to the back
+    const queue = [...list], busy = levels.map((l, i) => ({ l, e: eff[i], at: i })), time = new Map(), end = 60 * 1440;
+    for (;;) { const b = busy.reduce((a, c) => (c.at < a.at ? c : a)); if (b.at >= end) break; const p = queue.shift(); queue.push(p); const d = p.r.t / p.speed / b.e; time.set(p, (time.get(p) || 0) + d * b.l * b.e); b.at += d; }
+    const all = [...time.values()].reduce((a, b) => a + b, 0), got = GTCompany.poolWorks({ t: {}, level: 16, eff: 1, cond: 1 }, list);
+    near(got.reduce((t, w) => t + w.level, 0), 16); for (const w of got) assert.ok(Math.abs(time.get(w.p) / all - w.share) < .02, `${w.p.id}: ${time.get(w.p) / all} vs ${w.share}`);
   }
+  assert.equal(GTCompany.allMixes([1, 2], 4).length, 7); // A, B, AB, AAB, ABB, AAAB, ABBB
+});
+
+test('order advice counts the whole base and never misses a better single change', () => {
+  const g = structuredClone(game); g.recipes.push({ id: 4, b: 2, ty: 2, t: 30, in: [[1, 4]], out: [1, 3] }); const O = (...ids) => ids.map((rId, i) => ({ id: i, rId, amt: 65535 }));
+  const run = (K, productionOrders, slots = 4) => GTCompany.analyse(g, market, { tech: {}, slots }, [{ id: 1, planetId: 9, productionOrders, buildingSlots: [B(2, 2, 3), B(4, 2, 1), B(1, 1, 2)], workforce: wf(300, [{ matId: 3, rate: 2 }]) }], [], () => flat(K, 2)).bases[0];
+  for (const K of [30, 100, 1e6]) for (const orders of [O(2, 2, 4, 4, 1), O(2, 1), O(4, 4, 4, 2, 1)]) {
+    const a = run(K, orders), t = a.types.find(t => t.type.id === 2); assert.equal(t.orders.length, orders.length - 1); near(t.lines.reduce((s, l) => s + l.levels, 0), 4);
+    a.lines.forEach(l => adds(l.sum)); near(a.lines.reduce((s, l) => s + l.profit, 0), a.day.profit);
+    for (const x of t.swaps) {
+      near(x.change.goods.reduce((s, q) => s + q.money, 0) + x.change.supplies + x.change.repair + x.change.shipping, x.gain);
+      near(run(K, [...O(...x.list.map(p => p.id)), ...O(1)]).day.profit - a.day.profit, x.gain); assert.ok((t.best?.gain || 0) >= x.gain - 1e-6);
+    }
+    assert.ok(a.plan.gain >= Math.max(0, ...a.types.map(t => t.best?.gain || 0)) - 2); assert.ok(run(K, orders, 1).types.find(t => t.type.id === 2).mixes.every(r => r.list.length === 1));
+  }
+  const none = run(100, undefined); assert.equal(none.types.find(t => t.type.id === 2).orders, null); // no order list: use what is being made
 });
