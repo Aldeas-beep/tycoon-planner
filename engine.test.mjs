@@ -118,18 +118,20 @@ test('the ship builder figures shown in the game match the API times the server 
   near(GT.flight({ emptyWeight: 500, emitters: 2, reactors: 2, emitter: { acceleration: .25, maxSpeed: 1 }, reactor: { type: 1, fuelConsumption: 1 } }, 500, 4, .5).hours, 1.5);
 });
 
-test('matches four ship builder pages from the game', () => {
+test('matches five ship builder pages from the game', () => {
   const basic = { type: 1, acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10, cost: 109 }, long = { type: 7, acceleration: .45, maxSpeed: 12, weight: 40, energyDraw: 15, cost: 160 };
-  const reactor = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, cost: 101 }, LY = [5, 10, 20, 35, 60];
+  const reactor = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, cost: 101 }, fission = { type: 2, weight: 50, energy: 50, fuelConsumption: .1, fuelCapacity: 15, tanks: 4, cost: 133 }, LY = [5, 10, 20, 35, 60];
   const small = { 101: 2, 109: 2, 103: 4, 106: 4, 105: 5, 104: 13, 108: 13, 118: 1 };
   const pages = [
     { emitter: basic, capacity: 500, power: .3, reactors: 2, empty: 246, ratio: .8, parts: small, times: ['2:03', '3:28', '6:19', '10:34', '17:40'], fuel: [4.6, 8, 14.9, 25.2, 42.4] },
     { emitter: basic, capacity: 500, power: 1, reactors: 2, empty: 246, ratio: 2.68, parts: small, times: ['1:13', '2:13', '4:13', '7:13', '12:12'], fuel: [20.6, 36, 66.9, 113.3, 190.6] },
     { emitter: long, capacity: 500, power: .3, reactors: 3, empty: 286, ratio: .76, parts: { 101: 3, 160: 2, 103: 4, 106: 6, 105: 5, 104: 15, 108: 15, 118: 1 }, times: ['1:28', '2:05', '2:57', '3:55', '5:08'], fuel: [4.5, 6.4, 9.1, 12, 15.7] },
     { emitter: basic, capacity: 1000, power: .3, reactors: 2, empty: 371, ratio: .44, parts: { 101: 2, 109: 2, 103: 5, 106: 4, 105: 10, 104: 19, 108: 19, 118: 2 }, times: ['3:26', '5:49', '10:33', '17:40', '29'], fuel: [6.4, 10.9, 19.7, 33, 55] },
+    // 80 of 100 reactor energy used: the spare energy does not change the fuel
+    { emitter: basic, emitters: 8, reactor: fission, capacity: 5000, power: .3, reactors: 2, empty: 1645, ratio: .36, parts: { 133: 2, 109: 8, 103: 22, 106: 16, 105: 50, 137: 21, 19: 21, 118: 6 }, times: ['4:04', '6:54', '12:34', '21:03', '35'], fuel: [2.3, 3.9, 7.1, 11.9, 19.8] },
   ];
   for (const p of pages) {
-    const d = { capacity: p.capacity, emitters: 2, emitter: p.emitter, reactor, reactors: GTDesign.reactorsFor(p.emitter, 2, reactor) };
+    const n = p.emitters || 2, r = p.reactor || reactor, d = { capacity: p.capacity, emitters: n, emitter: p.emitter, reactor: r, reactors: GTDesign.reactorsFor(p.emitter, n, r) };
     assert.equal(d.reactors, p.reactors); assert.equal(GTDesign.emptyWeight(d, GTDesign.PARTS), p.empty);
     assert.deepEqual(Object.fromEntries(GTDesign.partList(d, GTDesign.PARTS)), p.parts);
     LY.forEach((ly, i) => {
