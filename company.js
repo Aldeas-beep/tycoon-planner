@@ -97,10 +97,10 @@
 
   // setup.start is the new company speed bonus, already part of setup.bonus. `later` is the cargo once it ends.
   // fleetFor(planet, share) gives the ships' capacity on a route, or null when shipping is not counted.
-  function analyse(game, market, setup, bases, warehouses, fleetFor = () => null) {
-    const type = new Map(game.buildings.map(b => [b.id, b])), mat = new Map(game.materials.map(m => [m.id, m])), planets = new Map(game.planets.map(p => [p.id, p]));
-    const any = GT.model(game, market, setup), wh = new Map(warehouses.map(w => [w.id, w]));
-    const ready = bases.map(b => {
+  // What each base has and does now.
+  function read(game, market, setup, bases) {
+    const type = new Map(game.buildings.map(b => [b.id, b])), planets = new Map(game.planets.map(p => [p.id, p]));
+    return bases.map(b => {
       const planet = planets.get(b.planetId), m = GT.model(game, market, { ...setup, planet: b.planetId, lockTech: false, festive: true }), byRecipe = new Map(m.produce.map(p => [p.id, p])), wf = b.workforce;
       const staffed = i => { const need = wf?.workersNeeded?.[i] || 0; return (wf?.workersSatisfaction?.[i] ?? 1) * (need ? Math.min(1, (wf.workersCount?.[i] || 0) / need) : 1); };
       const works = [];
@@ -121,6 +121,10 @@
       }
       return { b, planet, m, works: [...pools.values()].flatMap(x => x.works), rates, pools };
     });
+  }
+  function analyse(game, market, setup, bases, warehouses, fleetFor = () => null) {
+    const mat = new Map(game.materials.map(m => [m.id, m]));
+    const any = GT.model(game, market, setup), wh = new Map(warehouses.map(w => [w.id, w])), ready = read(game, market, setup, bases);
     // Ships are shared between bases by how much of their time each base asks for.
     const asks = ready.map(({ planet, m, works, rates }) => { const f = planet && fleetFor(planet, 1); if (!f || !isFinite(f.perDay)) return 0; const s = simulate(m, works, rates, { perDay: Infinity, plan: () => ({ cost: 0, ships: [] }) }); return Math.max(0.05, Math.max(s.outT, s.inT) / f.perDay); });
     const asked = asks.reduce((a, c) => a + c, 0) || 1;
@@ -170,12 +174,12 @@
       const use = new Map(rates); now.lines.forEach(l => { if (!l.p) return; for (const i of l.inputs) plus(use, i.mat.id, i.q); plus(use, l.p.r.out[0], -l.units); });
       const store = b.warehouse?.mats ? b.warehouse : wh.get(b.warehouseId), stock = new Map((store?.mats || []).map(x => [x.id, x.am]));
       const low = store ? [...use].filter(([, v]) => v > 1e-6).map(([id, v]) => ({ mat: mat.get(id) || { n: '#' + id }, perDay: v, stock: get(stock, id), days: get(stock, id) / v })).filter(x => x.days < 3).sort((a, c) => a.days - c.days) : [];
-      return { id: b.id, name: b.name || planet?.n || 'Base', planet, planetId: b.planetId, free: (b.buildingSlots || []).filter(s => s.status === 1 && !s.building).length, lines, types, plan, low, stockKnown: !!store, day: now, need: cargo(m, works, rates), later: setup.start > 1 ? cargo(m, works.map(w => ({ ...w, eff: w.eff / setup.start })), rates) : null, ship: fleet, profit: lines.reduce((t, l) => t + (l.known ? l.profit : 0), 0), gain: plan.gain };
+      return { id: b.id, name: b.name || planet?.n || 'Base', planet, planetId: b.planetId, free: (b.buildingSlots || []).filter(s => s.status === 1 && !s.building).length, lines, types, plan, low, share: asks[n] / asked || 1, stockKnown: !!store, day: now, need: cargo(m, works, rates), later: setup.start > 1 ? cargo(m, works.map(w => ({ ...w, eff: w.eff / setup.start })), rates) : null, ship: fleet, profit: lines.reduce((t, l) => t + (l.known ? l.profit : 0), 0), gain: plan.gain };
     });
     const all = new Map(), atEx = new Map();
     for (const w of warehouses) for (const x of w.mats || []) { plus(all, x.id, x.am); if (w.type === 3) plus(atEx, x.id, x.am); }
     const stock = [...all].map(([id, am]) => ({ mat: mat.get(id) || { n: '#' + id }, am, atEx: get(atEx, id), usual: any.usual(id), now: any.buyPrice(id) })).map(x => ({ ...x, value: x.am * (x.usual || 0) })).sort((a, b) => b.value - a.value);
     return { bases: out, stock, worth: stock.reduce((t, x) => t + x.value, 0) };
   }
-  root.GTCompany = { analyse, simulate, cargo, poolWorks, allMixes };
+  root.GTCompany = { analyse, read, change, simulate, cargo, poolWorks, allMixes };
 })(typeof window === 'undefined' ? globalThis : window);

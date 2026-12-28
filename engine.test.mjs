@@ -1,4 +1,4 @@
-import './engine.js'; import assert from 'node:assert/strict'; import test from 'node:test';
+import './engine.js'; import './plots.js'; import assert from 'node:assert/strict'; import test from 'node:test';
 const day = (p, q) => Array.from({ length: 7 }, (_, i) => ['2026-12-' + (20 + i), p, q, 100]);
 const M = (id, p, q, o = [[p, 1000, 0]]) => ({ id, c: o[0][0], a: p, o, h: day(p, q) });
 const game = { materials: [1, 2, 3, 4].map(id => ({ id, n: 'M' + id, w: 1 })),
@@ -246,4 +246,34 @@ test('order advice counts the whole base and never misses a better single change
     assert.ok(a.plan.gain >= Math.max(0, ...a.types.map(t => t.best?.gain || 0)) - 2); assert.ok(run(K, orders, 1).types.find(t => t.type.id === 2).mixes.every(r => r.list.length === 1));
   }
   const none = run(100, undefined); assert.equal(none.types.find(t => t.type.id === 2).orders, null); // no order list: use what is being made
+});
+
+const plots = (K = null, more = {}) => GTPlots.create({ game, setup: { tech: {}, slots: 4, ...more }, models: (planet, mul) => GT.model(game, market, { tech: {}, planet, bonus: mul, festive: true }), fleetFor: () => (K ? flat(K, 2) : null) });
+const plotBase = { id: 1, planetId: 9, productionOrders: [{ id: 0, rId: 1, amt: 65535 }, { id: 1, rId: 2, amt: 65535 }], buildingSlots: [B(1, 1, 1), B(2, 2, 2), { status: 2, building: { type: 3, level: 2, cond: 1 } }, { status: 1 }, { status: 3 }], workforce: { ...wf(200, [{ matId: 3, rate: 2 }]), workersHousing: [200] } };
+const plotState = E => E.fromBase(plotBase, GTCompany.read(game, market, { tech: {} }, [plotBase])[0], 1, []);
+
+test('upgrade costs follow the wiki', () => {
+  near(GTPlots.growth(0), 1); near(GTPlots.growth(1), 1.17); near(GTPlots.growth(8), .8 + 1.07 ** 8); assert.ok(GTPlots.growth(9) > GTPlots.growth(8)); near(GTPlots.hqGrowth(1), 2);
+  const c = plots().cost; assert.equal(c.level(game.buildings[0], 1, 1), Math.ceil(11.7) * 2000); assert.equal(c.worth(game.buildings[0], 1, 2), 20000 + 24000);
+});
+
+test('a base in plot form earns what the Mine tab says, and gains are whole-base differences', () => {
+  for (const K of [null, 60, 500]) {
+    const E = plots(K), S = plotState(E), day = GTCompany.analyse(game, market, { tech: {}, slots: 4 }, [plotBase], [], () => (K ? flat(K, 2) : null)).bases[0].day;
+    near(E.profit(S), day.profit); const v = E.profit(S), all = E.moves(S, E.picks(9, 1).map(x => x.t), true); assert.ok(all.some(m => m.kind === 'build') && all.some(m => m.kind === 'upgrade') && all.some(m => m.kind === 'replace'));
+    for (const m of all) { near(m.gain, E.profit(m.S) - v); assert.ok(E.room(m.S)[0] >= E.need(m.S)[0], `${m.kind} leaves workers without homes`); }
+    near(E.profit(S), v); // trying things never changes the base itself
+    const g = E.grow(S, { budget: 1e6, steps: 5 }); assert.ok(g.cost <= 1e6); near(g.list.reduce((t, m) => t + m.gain, 0), E.profit(g.S) - v);
+    assert.ok(g.S.open >= 0 && g.S.debris >= 0);
+  }
+});
+
+test('payback uses the bonus only while it lasts', () => {
+  const E = plots(null, { phases: () => [{ mul: 1.5, days: 2 }, { mul: 1.2, days: 4 }] }), gain = k => 100 * k;
+  near(E.payback(150, gain), 1); near(E.payback(300 + 120, gain), 3); near(E.payback(300 + 480 + 100, gain), 7); assert.equal(E.payback(10, () => -1), Infinity); assert.equal(E.payback(-5, gain), 0);
+});
+
+test('a planned base is big enough for the goods asked for', () => {
+  const E = plots(), S = plotState(E), b = E.buildFor(9, new Map([[2, 20]]), S), s = E.run(b.S, 1, 1); assert.ok((s.made.get(2) || 0) >= 20 * .97, String(s.made.get(2)));
+  assert.ok(E.room(b.S)[0] >= E.need(b.S)[0]); assert.deepEqual(E.buildFor(9, new Map([[3, 5]]), S).missing, [3]);
 });

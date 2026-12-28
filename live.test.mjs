@@ -7,7 +7,7 @@ function world({ answer } = {}) {
   let t = 1e12, chain = Promise.resolve(); const disk = new Map(), calls = [], win = {};
   const store = { getItem: k => disk.get(k) ?? null, setItem: (k, v) => disk.set(k, v), removeItem: k => disk.delete(k) };
   const locks = { request: (_, fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; } };
-  const cost = u => (u.endsWith('mat-details') ? 60 : u.endsWith('bases') ? 20 : u.endsWith('warehouses') ? 8 : 7);
+  const cost = u => (u.endsWith('mat-details') ? 60 : u.endsWith('bases') ? 20 : u.endsWith('warehouses') ? 8 : u.endsWith('baseplans') ? 6 : 7);
   const reply = (status, body, h) => ({ ok: status === 200, status, headers: { get: k => h[k] ?? null }, json: async () => body });
   const fetch = async (url, o = {}) => {
     const key = o.headers?.Authorization, id = key ? 'key' : 'anon'; calls.push(url.split('/').pop());
@@ -37,14 +37,14 @@ test('three refreshes without a key', async () => {
 });
 test('reloads and new tabs reuse data for ten minutes', async () => {
   const w = world(); for (let i = 0; i < 20; i++) await w.tab().refresh({ key: 'k' });
-  assert.equal(w.calls.length, 4); w.pass(601); await w.tab().refresh({ key: 'k' }); assert.equal(w.calls.length, 8);
+  assert.equal(w.calls.length, 5); w.pass(601); await w.tab().refresh({ key: 'k' }); assert.equal(w.calls.length, 10);
 });
 test('several tabs at once make one set of calls', async () => {
-  const w = world(); await Promise.all([1, 2, 3].map(() => w.tab().refresh({ key: 'k', force: true }))); assert.equal(w.calls.length, 4);
+  const w = world(); await Promise.all([1, 2, 3].map(() => w.tab().refresh({ key: 'k', force: true }))); assert.equal(w.calls.length, 5);
 });
 test('quick repeat presses wait instead of calling', async () => {
   const w = world(), a = w.tab(); await a.refresh({ key: 'k', force: true }); w.pass(5);
-  assert.ok((await a.refresh({ key: 'k', force: true })).error); assert.equal(w.calls.length, 4); assert.ok(a.status('k').waitUntil);
+  assert.ok((await a.refresh({ key: 'k', force: true })).error); assert.equal(w.calls.length, 5); assert.ok(a.status('k').waitUntil);
 });
 test('points spent by another tool are respected', async () => {
   const w = world(), a = w.tab(); await a.refresh({ key: 'k', force: true }); w.win.key.left = 100; w.pass(31);

@@ -6,8 +6,8 @@
 (function (root) {
   const API = 'https://api.g2.galactictycoons.com';
   const LIMIT = { key: 500, anon: 200 }, WINDOW = 600e3;
-  const COST = { market: 60, company: 7, bases: 20, warehouses: 8 };
-  const PATH = { market: '/public/exchange/mat-details', company: '/public/company', bases: '/public/company/bases', warehouses: '/public/company/warehouses' };
+  const COST = { market: 60, company: 7, bases: 20, warehouses: 8, plans: 6 };
+  const PATH = { market: '/public/exchange/mat-details', company: '/public/company', bases: '/public/company/bases', warehouses: '/public/company/warehouses', plans: '/public/company/baseplans' };
   const FRESH = 600e3; // opening or reloading the page reuses data younger than this
   const GAP = 30e3; // shortest time between two refreshes
   // The ship builder's own names. The API only names the part each emitter is built from.
@@ -78,7 +78,7 @@
         let error = null;
         if (need.includes('company')) {
           try {
-            const c = await call('company', key), was = have.company?.c?.id === c.id ? have.company : null, got = { c, bases: was?.bases || null, warehouses: was?.warehouses || null };
+            const c = await call('company', key), was = have.company?.c?.id === c.id ? have.company : null, got = { c, plans: was?.plans || null, bases: was?.bases || null, warehouses: was?.warehouses || null };
             for (const p of ['bases', 'warehouses']) try { got[p] = await call(p, key); } catch (e) { error = e; if (e instanceof Limited) break; }
             write('gt-company', { ...got, at: new Date(now()).toISOString() });
           } catch (e) { error = e; if (e instanceof Refused && e.status === 401) drop('gt-company'); }
@@ -87,6 +87,9 @@
         if (need.includes('market') && !(error instanceof Limited) && error?.status !== 401) {
           try { write('gt-market', shape(await call('market', key))); } catch (e) { error = e; }
         }
+        // Base plans saved in the game, only with points left over, so they never cost a refresh.
+        const got = read('gt-company'), spare = budget(key).left % (COST.market + COST.company + COST.bases + COST.warehouses);
+        if (need.includes('company') && !error && got && spare >= COST.plans) try { write('gt-company', { ...got, plans: await call('plans', key) }); } catch (e) { if (e instanceof Limited) error = e; }
         return { ...cached(), error };
       };
       return locks ? locks.request('gt-api', work) : work();
