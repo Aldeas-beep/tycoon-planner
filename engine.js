@@ -6,7 +6,7 @@
   const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
 
   function model(game, market, setup = {}) {
-    const s = { basis: 'avg', planet: 0, bonus: 1, tech: {}, overhead: 0, ...setup };
+    const s = { basis: 'avg', planet: 0, bonus: 1, perk: 0, tech: {}, overhead: 0, ...setup };
     const mat = new Map(game.materials.map(m => [m.id, m]));
     const mk = new Map(market.mats.map(m => [m.id, m]));
     const planet = game.planets.find(p => p.id === s.planet) || null;
@@ -57,7 +57,7 @@
       const at = site(r); if (!(at.mul > 0)) continue;
       const tech = s.tech[b.sp] || 0;
       if ((r.tech || 0) > tech && s.lockTech) continue;
-      const speed = (1 + tech * 0.05) * at.mul * s.bonus;
+      const speed = (1 + tech * 0.05 + s.perk) * at.mul * s.bonus;
       const cycles = 1440 / r.t * speed;
       const out = price(r.out[0]), inputs = sum(r.in); if (out == null || inputs == null) continue;
       const units = cycles * r.out[1];
@@ -121,6 +121,16 @@
     return { usual, wages: wagesOf, supplyTons: b => (b.wn || []).reduce((t, n, i) => t + n * workerTons[i], 0), price, buyPrice, mat, produce, trades, plan, housing, workerDay, unpriced };
   }
 
+  // New companies run faster for 14 days: production, flights and research, but not what workers use.
+  const START = [[4, 5], [12, 4], [36, 3], [96, 2], [240, 1.5], [336, 1.2]]; // until this many hours old, speed
+  function startBonus(founded, now = Date.now()) {
+    const t0 = Date.parse(founded), age = (now - t0) / 36e5, at = START.findIndex(x => age < x[0]);
+    if (!(age >= -1) || at < 0) return { mul: 1, until: null, next: 1, end: null };
+    return { mul: START[at][1], until: t0 + START[at][0] * 36e5, next: START[at + 1]?.[1] || 1, end: t0 + START.at(-1)[0] * 36e5 };
+  }
+  // Production speed from company perks: `add` joins the technology bonus, `mul` multiplies everything.
+  const perkSpeed = perks => { const o = { add: 0, mul: 1 }; for (const p of perks || []) { if (p.id === 4) o.add += 0.02 * p.lvl; if (p.id === 20 && p.lvl) o.add += 0.25; if (p.id === 26 && p.lvl) o.add += 0.05; if (p.id === 21 && p.lvl) o.mul *= 0.85; } return o; };
+
   // Ships. power is 0.2 to 1. ship: {emptyWeight, emitters, reactors, condition, boost, emitter, reactor}
   function flight(ship, cargo, distance, power) {
     if (!(distance > 0)) return { hours: 0, fuel: 0, ratio: 0 };
@@ -151,5 +161,5 @@
     const within = front.filter(o => o.hours <= limit);
     return { front, best: within.at(-1) || null, fastest: front[0], cheapest: front.at(-1) };
   }
-  root.GT = { model, flight, haul, SPECS, median, MARKET_SHARE };
+  root.GT = { startBonus, perkSpeed, model, flight, haul, SPECS, median, MARKET_SHARE };
 })(typeof window === 'undefined' ? globalThis : window);

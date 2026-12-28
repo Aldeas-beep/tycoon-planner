@@ -64,6 +64,7 @@
       idle: works.filter(w => !w.busy).length, unknown: works.filter(w => w.busy && !w.p).length, slow: works.some(w => w.p && w.eff < 0.995) };
   }
 
+  // setup.start is the new company speed bonus, already part of setup.bonus. `later` is the cargo once it ends.
   // fleetFor(planet, share) gives the ships' capacity on a route, or null when shipping is not counted.
   function analyse(game, market, setup, bases, warehouses, fleetFor = () => null) {
     const type = new Map(game.buildings.map(b => [b.id, b])), mat = new Map(game.materials.map(m => [m.id, m])), planets = new Map(game.planets.map(p => [p.id, p]));
@@ -100,7 +101,7 @@
       const use = new Map(rates); now.lines.forEach(l => { if (!l.p) return; for (const i of l.inputs) plus(use, i.mat.id, i.q); plus(use, l.p.r.out[0], -l.units); });
       const store = b.warehouse?.mats ? b.warehouse : wh.get(b.warehouseId), stock = new Map((store?.mats || []).map(x => [x.id, x.am]));
       const low = store ? [...use].filter(([, v]) => v > 1e-6).map(([id, v]) => ({ mat: mat.get(id) || { n: '#' + id }, perDay: v, stock: get(stock, id), days: get(stock, id) / v })).filter(x => x.days < 3).sort((a, c) => a.days - c.days) : [];
-      return { id: b.id, name: b.name || planet?.n || 'Base', planet, planetId: b.planetId, free: (b.buildingSlots || []).filter(s => s.status === 1 && !s.building).length, lines, low, stockKnown: !!store, day: now, need: cargo(m, works, rates), ship: fleet, profit: lines.reduce((t, l) => t + (l.known ? l.profit : 0), 0), gain: Math.max(0, ...lines.map(l => l.gain)) };
+      return { id: b.id, name: b.name || planet?.n || 'Base', planet, planetId: b.planetId, free: (b.buildingSlots || []).filter(s => s.status === 1 && !s.building).length, lines, low, stockKnown: !!store, day: now, need: cargo(m, works, rates), later: setup.start > 1 ? cargo(m, works.map(w => ({ ...w, eff: w.eff / setup.start })), rates) : null, ship: fleet, profit: lines.reduce((t, l) => t + (l.known ? l.profit : 0), 0), gain: Math.max(0, ...lines.map(l => l.gain)) };
     });
     const all = new Map(), atEx = new Map();
     for (const w of warehouses) for (const x of w.mats || []) { plus(all, x.id, x.am); if (w.type === 3) plus(atEx, x.id, x.am); }

@@ -180,3 +180,28 @@ test('designs pick a tank that lasts the round trip, and shielding only when rep
   assert.equal(D({ distance: 8 }).best.d.tank, 1); assert.equal(D({}).best.d.tank, 2); assert.equal(D({ tank: 3 }).best.d.tank, 3); assert.equal(D({ heat: 2 }).best.d.heat, 2);
   const s = D({ countRepairs: true }, dearKit).best; assert.ok(s.d.heat === 3 && s.d.rad === 3); // repairs dear enough to be worth shielding
 });
+
+test('new company bonus follows the game schedule', () => {
+  const t0 = '2026-12-20T00:00:00Z', at = h => GT.startBonus(t0, Date.parse(t0) + h * 36e5);
+  assert.deepEqual([1, 5, 13, 37, 97, 239, 241, 335, 337].map(h => at(h).mul), [5, 4, 3, 2, 1.5, 1.5, 1.2, 1.2, 1]);
+  assert.equal(at(100).next, 1.2); assert.equal(at(100).until, Date.parse(t0) + 240 * 36e5); assert.equal(GT.startBonus(undefined).mul, 1);
+  assert.deepEqual(GT.perkSpeed([{ id: 4, lvl: 3 }, { id: 21, lvl: 1 }]), { add: .06, mul: .85 }); assert.deepEqual(GT.perkSpeed(null), { add: 0, mul: 1 });
+});
+
+test('daily cargo matches the Daily Production page of a real base at 1.5 times speed', () => {
+  // Levels are chosen to give the output shown; the other figures must then follow. [id, output, inputs, output level-speed]
+  const N = { ore: 1, iron: 2, concrete: 3, oxygen: 7, silica: 8, hydrogen: 24, poly: 25, carbon: 31, limestone: 34, wood: 48, data: 64, office: 66 }, W = { ore: 1, iron: 1.5, concrete: .35, oxygen: .5, silica: .8, hydrogen: .3, poly: .035, carbon: .75, limestone: 1, wood: .65, data: .1, office: .2 };
+  const works = [['concrete', 12, { limestone: 4, silica: 4 }, 10361], ['poly', 50, { carbon: 2, hydrogen: 4 }, 5538], ['office', 10, { wood: 2, poly: 10 }, 1182], ['iron', 3, { ore: 5, oxygen: 4 }, 354.6], ['limestone', 10, {}, 354], ['data', 1, { iron: 1, concrete: 5, office: 4 }, 15]]
+    .map(([k, n, i, units]) => ({ t: {}, level: 1, eff: 1, busy: true, p: { units, repair: 0, r: { out: [N[k], n], in: Object.entries(i).map(([a, q]) => [N[a], q]) } } }));
+  const mat = new Map(Object.keys(N).map(k => [N[k], { id: N[k], n: k, w: W[k] }])), m = { mat, supplyTons: () => 0, wages: () => 0, price: () => 1 };
+  const c = GTCompany.cargo(m, works, new Map()), inn = Object.fromEntries(c.coming.map(x => [x.mat.n, x.ingredients])), out = Object.fromEntries(c.leaving.map(x => [x.mat.n, x.q]));
+  const shown = [[inn, { silica: 3453, limestone: 3099, ore: 591, oxygen: 473, hydrogen: 443, wood: 236, carbon: 222 }], [out, { concrete: 10286, poly: 4356, office: 1122, iron: 340, data: 15 }]];
+  for (const [got, want] of shown) { assert.deepEqual(Object.keys(got).sort(), Object.keys(want).sort()); for (const k in want) assert.ok(Math.abs(got[k] - want[k]) <= 1, `${k} ${got[k]} vs ${want[k]}`); }
+  assert.ok(Math.abs(c.inT - 7141.7) < 2 && Math.abs(c.outT - 4487) < 3, `${c.inT} ${c.outT}`);
+});
+
+test('the bonus speeds up buildings but not worker supplies, and ends', () => {
+  const base = { id: 1, planetId: 9, buildingSlots: [B(2, 2, 2)], workforce: wf(100, [{ matId: 3, rate: 6 }]) }, run = s => GTCompany.analyse(game, market, { tech: {}, ...s }, [base], []).bases[0];
+  const slow = run({}), fast = run({ bonus: 1.5, start: 1.5 }); assert.equal(slow.later, null);
+  near(fast.need.ingT, slow.need.ingT * 1.5); near(fast.need.supT, slow.need.supT); near(fast.later.inT, slow.need.inT); near(fast.later.outT, slow.need.outT);
+});
