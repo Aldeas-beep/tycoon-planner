@@ -71,20 +71,34 @@
     const cost = buildCost(d, parts, price); if (cost == null) return null;
     const kit = price(KIT), repair = kit == null ? null : x.hours * 0.004 * (1 - damageCut(d)) * Math.ceil(s.emptyWeight / 10) * kit;
     const trips = tripsPerDay(x.out.hours, x.back.hours, step, sleep);
-    return { d, ...x, tank, roomy: most <= tank, trips, needs, canMove: trips * d.capacity, keepsUp: !!best, empty: s.emptyWeight, fuelPerT: x.fuel * fuelPrice / d.capacity, runPerT: (x.fuel * fuelPrice + (job.countRepairs ? repair || 0 : 0)) / d.capacity, cost, repair, every: d.capacity / job.perDay };
+    return { d, ...x, best: !!best, tank, roomy: most <= tank, trips, needs, canMove: trips * d.capacity, keepsUp: !!best, empty: s.emptyWeight, fuelPerT: x.fuel * fuelPrice / d.capacity, runPerT: (x.fuel * fuelPrice + (job.countRepairs ? repair || 0 : 0)) / d.capacity, cost, repair, every: d.capacity / job.perDay };
   }
 
   // job: {distance, perDay, backLoad 0..1, maxWait days, payback days, boost,
-  // interval and sleep hours, refit (change the current ship, or build another),
-  // tank, heat and rad (a level, or nothing to let the design choose)}; base: the ship to beat.
+  // interval and sleep hours, refit (change current ships, or build new ones), ships (how many alike share the job),
+  // others (the player's other ships, for refit prices), tank, heat and rad (a level, or nothing to let the design choose)}
+  // base: the ship to beat. Costs are for all the ships on the job.
+  // Payback is counted against the current ships when they can do the job. When they can't, their fuel
+  // says nothing about the job. Then the pick is the ship with the lowest refit cost plus fuel over the payback days,
+  // which means any dearer ship would take longer than that to pay back the difference.
   function design(game, price, base, job, parts = PARTS) {
-    const now = run(base, job, parts, price) || run(base, { ...job, refuel: true }, parts, price); if (!now) return { now: null, best: null, options: [] };
-    const top = Math.max(10, job.perDay * job.maxWait), caps = [...new Set(Array.from({ length: 16 }, (_, i) => { const c = top * Math.pow(0.05, 1 - (i + 1) / 16), r = c >= 1000 ? 50 : c >= 100 ? 10 : 1; return Math.min(top, Math.max(1, Math.round(c / r) * r)); }).concat(job.refit || base.capacity <= top ? base.capacity : []))].filter(c => !job.refit || c >= base.capacity); // a refit never gives up cargo space, as removed parts are lost
+    const n = Math.max(1, Math.round(job.ships || 1)), crew = [base, ...(job.others || [])].slice(0, n), one = { ...job, perDay: job.perDay / n };
+    const fly = d => run(d, one, parts, price) || run(d, { ...one, refuel: true }, parts, price), now = fly(base); if (!now) return { now: null, best: null, options: [], table: [] };
+    const nowAll = crew.map(d => (d === base ? now : fly(d))); now.keepsUp = crew.length === n && nowAll.every(r => r?.keepsUp); now.carries = nowAll.reduce((t, r) => t + (r?.canMove || 0), 0);
+    // Sizes to try: an even spread, plus the exact size for each number of trips a day.
+    const top = Math.max(10, one.perDay * job.maxWait), round = c => Math.min(top, Math.max(1, Math.ceil(c / (c >= 1000 ? 50 : c >= 100 ? 10 : 1) - 1e-9) * (c >= 1000 ? 50 : c >= 100 ? 10 : 1)));
+    const biggest = Math.max(...crew.map(d => d.capacity)), spread = Array.from({ length: 10 }, (_, i) => top * Math.pow(0.05, 1 - (i + 1) / 10)), exact = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 7].map(k => one.perDay / k).filter(c => c <= top);
+    const caps = [...new Set([...spread, ...exact].map(round).concat(job.refit || base.capacity <= top ? biggest : []))].filter(c => !job.refit || c >= biggest); // a refit never gives up cargo space, as removed parts are lost
     const all = [], score = d => {
-      const r = run(d, job, parts, price); if (!r?.keepsUp) return r;
-      r.save = (now.runPerT - r.runPerT) * job.perDay; r.refit = refitCost(base, r.d, parts, price); r.extra = job.refit ? r.refit : r.cost - now.cost; r.allowed = Math.max(0, r.save) * job.payback;
-      r.days = r.extra <= 0 ? 0 : r.save > 0 ? r.extra / r.save : Infinity; r.fits = r.save > 0 && r.extra <= r.allowed;
-      all.push(r); return r;
+      const r = run(d, one, parts, price); if (!r?.keepsUp) return r;
+      r.ships = n; r.cost *= n; r.refit = 0; for (let i = 0; i < n; i++) r.refit += crew[i] ? refitCost(crew[i], d, parts, price) : r.cost / n;
+      r.extra = job.refit ? r.refit : r.cost - now.cost * n; r.perDay = r.runPerT * job.perDay; all.push(r); return r;
+    };
+    const cheap = (a, b) => a.extra - b.extra || a.runPerT - b.runPerT; let ref;
+    const judge = () => {
+      const total = r => r.extra + r.perDay * job.payback;
+      ref = now.keepsUp ? { runPerT: now.runPerT, extra: 0 } : all.reduce((a, b) => (!a || total(b) < total(a) ? b : a), null);
+      for (const r of all) { r.save = (ref.runPerT - r.runPerT) * job.perDay; r.more = r.extra - ref.extra; r.allowed = Math.max(0, r.save) * job.payback; r.days = r === ref || r.more <= 0 ? 0 : r.save > 0 ? r.more / r.save : Infinity; r.fits = r === ref || (r.save > 0 && r.more <= r.allowed); }
     };
     for (const emitter of game.emitters) for (const reactor of game.reactors) for (const capacity of caps) {
       const seen = new Set();
@@ -95,17 +109,22 @@
         for (const tank of job.tank ? [job.tank] : [1, 2, 3]) if (score({ emitter, reactor, capacity, emitters, reactors: reactorsFor(emitter, emitters, reactor), tank, heat: job.heat || 1, rad: job.rad || 1 })?.roomy) break;
       }
     }
+    judge();
     // Shielding adds weight and only saves on repairs, so it is tried on the best designs when repairs count.
     if (job.countRepairs && !(job.heat && job.rad)) {
-      const top = new Set([...[...all].sort((a, b) => a.runPerT - b.runPerT).slice(0, 150), ...[...all].sort((a, b) => (b.allowed - b.extra) - (a.allowed - a.extra)).slice(0, 50)]);
+      const top = new Set([...[...all].sort((a, b) => a.runPerT - b.runPerT).slice(0, 150), ...[...all].sort((a, b) => (b.allowed - b.more) - (a.allowed - a.more)).slice(0, 50)]);
       for (const r of top) for (const heat of job.heat ? [job.heat] : [1, 2, 3]) for (const rad of job.rad ? [job.rad] : [1, 2, 3]) if (heat !== r.d.heat || rad !== r.d.rad) score({ ...r.d, heat, rad });
+      judge();
     }
     const near = (a, b) => a.runPerT - b.runPerT || b.d.capacity - a.d.capacity || a.cost - b.cost;
-    const fits = all.filter(r => r.fits).sort(near), pick = [], used = new Set();
+    const fits = all.filter(r => r.fits).sort(near), best = fits[0] || null, pick = [], used = new Set();
     for (const r of fits) { const k = r.d.emitter.type + '/' + r.d.reactor.type; if (!used.has(k)) { used.add(k); pick.push(r); } }
-    const value = [...fits].sort((a, b) => (b.allowed - b.extra) - (a.allowed - a.extra))[0] || null;
+    const value = [...fits].sort((a, b) => (b.allowed - b.more) - (a.allowed - a.more))[0] || null;
     const paying = all.filter(r => r.save > 0).sort((a, b) => a.days - b.days)[0] || null;
-    return { now, best: fits[0] || null, value, options: pick.slice(0, 5), nearest: paying, leastFuel: [...all].sort(near)[0] || null, cheapest: [...all].sort((a, b) => a.cost - b.cost)[0] || null };
+    // From the cheapest ship to the least fuel: each step costs more and burns less.
+    const front = []; for (const r of [...all].sort(cheap)) if (!front.length || r.runPerT < front.at(-1).runPerT - 1e-9) front.push(r);
+    const table = []; for (const r of front) if (r === best || r === front[0] || r === front.at(-1) || r.runPerT < table.at(-1).runPerT * 0.8) table.push(r);
+    return { now, best, value, table, fresh: !now.keepsUp, options: pick.slice(0, 5), nearest: paying, leastFuel: front.at(-1) || null };
   }
   // What the player's own ships can carry between a base and the exchange. Ships fly full both
   // ways and wait for the next time the player can dispatch them.

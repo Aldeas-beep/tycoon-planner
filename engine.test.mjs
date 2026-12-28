@@ -205,3 +205,18 @@ test('the bonus speeds up buildings but not worker supplies, and ends', () => {
   const slow = run({}), fast = run({ bonus: 1.5, start: 1.5 }); assert.equal(slow.later, null);
   near(fast.need.ingT, slow.need.ingT * 1.5); near(fast.need.supT, slow.need.supT); near(fast.later.inT, slow.need.inT); near(fast.later.outT, slow.need.outT);
 });
+
+test('when the current ship cannot do the job, no dearer design would pay back in time', () => {
+  const E = (type, a, v, w, cost) => ({ type, acceleration: a, maxSpeed: v, weight: w, energyDraw: 10, cost }), g = { emitters: [E(1, .25, 1, 30, 109), E(5, 1.05, 1.65, 40, 160)], reactors: [{ type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, fuelId: 110, cost: 101 }] };
+  const P = { 110: 13000, 101: 2150000, 109: 3000000, 160: 6700000, 105: 1050000, 104: 445000, 113: 500000, 103: 1350000, 106: 980000, 108: 41500, 118: 2600000, 137: 1300000, 19: 150000 }, base = { emitter: g.emitters[0], reactor: g.reactors[0], emitters: 2, reactors: 2, capacity: 400 };
+  const D = o => GTDesign.design(g, i => P[i], base, { distance: 12, perDay: 7200, backLoad: 1, maxWait: 3, payback: 7, interval: 1, sleep: 10, refit: true, others: [base], ...o });
+  let last = Infinity;
+  for (const payback of [1, 7, 30, 90]) {
+    const o = D({ payback }), b = o.best; assert.ok(o.fresh && b && o.table.includes(b));
+    for (const x of o.table) assert.ok(x.extra + x.perDay * payback >= b.extra + b.perDay * payback - 1e-3);
+    assert.ok(b.runPerT <= last + 1e-9); last = b.runPerT; // more patience never burns more fuel
+    o.table.reduce((a, c) => { assert.ok(c.extra >= a.extra && c.runPerT < a.runPerT); return c; });
+  }
+  const one = D({}).best, two = D({ ships: 2 }).best; assert.equal(two.ships, 2); assert.ok(two.canMove * 2 >= 7200 - 1e-6 && one.canMove >= 7200 - 1e-6);
+  near(two.refit, 2 * GTDesign.refitCost(base, two.d, GTDesign.PARTS, i => P[i])); assert.ok(!D({ perDay: 100 }).fresh);
+});
