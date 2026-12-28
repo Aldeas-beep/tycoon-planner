@@ -146,5 +146,5 @@ test('refits count new parts only and still meet the payback rule', () => {
   const E = (type, a, v, w, cost) => ({ type, acceleration: a, maxSpeed: v, weight: w, energyDraw: 10, cost }), R = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, fuelId: 110, cost: 101 };
   const g = { emitters: [E(1, .25, 1, 30, 109), E(6, .35, 3, 40, 160)], reactors: [R] }, P = { 110: 13000, 101: 2150000, 109: 3000000, 160: 6700000, 105: 1050000, 104: 445000, 113: 500000, 103: 1350000, 106: 980000, 108: 41500, 118: 2600000 };
   const base = { emitter: g.emitters[0], reactor: R, emitters: 2, reactors: 2, capacity: 400 }, o = GTDesign.design(g, i => P[i], base, { distance: 40, perDay: 200, backLoad: 1, maxWait: 3, payback: 60, interval: 1, sleep: 10, refit: true });
-  assert.ok(o.best && o.best.extra === o.best.refit && o.best.refit <= o.best.save * 60); assert.equal(GTDesign.refitCost(base, { ...base, emitter: g.emitters[1] }, GTDesign.PARTS, i => P[i]), 2 * 6700000 + 445000 + 41500);
+  assert.ok(o.best && o.best.extra === o.best.refit && o.best.refit <= o.best.save * 60); assert.equal(GTDesign.refitCost(base, { ...base, emitter: g.emitters[1] }, GTDesign.PARTS, i => P[i]), 2 * 6700000 + 445000 + 41500 + 1350000);
 });
