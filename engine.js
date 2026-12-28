@@ -11,7 +11,12 @@
     const mk = new Map(market.mats.map(m => [m.id, m]));
     const planet = game.planets.find(p => p.id === s.planet) || null;
     const ok = v => (v > 0 ? v : null);
-    const price = id => { const m = mk.get(id); if (!m) return null; return s.basis === 'now' ? ok(m.c) ?? ok(m.a) : ok(m.a) ?? ok(m.c); };
+    // The game's average is weighted by sales, so one day of dumping can halve it. The middle day of the
+    // last week is a better guide. s.day picks one past day's prices instead.
+    const days = m => (m.h || []).filter(d => d[1] > 0 && d[0] < String(market.at).slice(0, 10)).map(d => d[1]);
+    const typical = m => { const h = days(m); return h.length >= 3 ? median(h) : ok(m.a) ?? ok(m.c); }, memo = new Map();
+    const past = (m, day) => ok((m.h || []).find(d => String(d[0]).slice(0, 10) === day)?.[1]) ?? typical(m);
+    const price = id => { if (!memo.has(id)) { const m = mk.get(id); memo.set(id, !m ? null : s.day ? past(m, s.day) : s.basis === 'now' ? ok(m.c) ?? ok(m.a) : typical(m)); } return memo.get(id); };
     const buyPrice = id => { const m = mk.get(id); return m ? ok(m.c) ?? ok(m.a) : null; };
     const sold = id => { const h = (mk.get(id)?.h || []).filter(d => d[0] < String(market.at).slice(0, 10)); /* skip today, it is part-way through */ return h.length ? h.reduce((t, d) => t + (d[2] || 0), 0) / h.length : 0; };
     const sum = (list, f = price) => { let t = 0; for (const [id, am] of list) { const p = f(id); if (p == null) return null; t += p * am; } return t; };
@@ -48,7 +53,7 @@
     }
 
     const wagesOf = b => (b.wn || []).reduce((t, n, i) => t + n * workerDay[i], 0);
-    const usual = id => { const m = mk.get(id); return m ? ok(m.a) ?? ok(m.c) : null; };
+    const usual = id => { const m = mk.get(id); return m ? typical(m) : null; };
     const bById = new Map(game.buildings.map(b => [b.id, b]));
     const produce = [];
     for (const r of game.recipes) {

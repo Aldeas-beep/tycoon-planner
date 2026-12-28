@@ -223,10 +223,11 @@
         return { p, v: sum([...by.values()].sort((a, b) => b - a).slice(0, 4)) * 2 - kitCost(p.tier) / 10 }; }).sort((a, b) => b.v - a.v).slice(0, n).map(x => x.p);
     }
 
+    const shipCost = day => day.trip?.cost || 0;
     // The planned base against other uses of the same money. olds: the bases that exist, in state form.
     function compare(olds, planned, { hq = 1, permits = 0, within = 20 } = {}) {
       const taken = new Set(olds.map(S => S.planetId)), rows = [], pay = (c, f) => payback(c, f), S1 = olds[0];
-      const add = (key, S, c, extra = {}) => { if (!S || !(c >= 0)) return null; const r = together(olds, S), row = { key, S, cost: c, gain: r.gain, own: r.own, loss: r.loss, share: r.x, day: r.day, now: together(olds, S, START).gain, pay: pay(c, mul => together(olds, S, mul).gain), planet: planets.get(S.planetId), far: far(planets.get(S.planetId)), ...extra }; rows.push(row); return row; };
+      const add = (key, S, c, extra = {}) => { if (!S || !(c >= 0)) return null; const r = together(olds, S), row = { key, S, cost: c, gain: r.gain, own: r.own, ship: shipCost(r.day), loss: r.loss, share: r.x, day: r.day, now: together(olds, S, START).gain, pay: pay(c, mul => together(olds, S, mul).gain), planet: planets.get(S.planetId), far: far(planets.get(S.planetId)), ...extra }; rows.push(row); return row; };
       const set = id => setupCost(id, hq, permits), main = planned && add('plan', planned.S, planned.cost + set(planned.S.planetId).total, { setup: set(planned.S.planetId), built: planned.cost, planned });
       const budget = main ? main.cost : 5e7;
       // Grows a base from nothing with the money left after founding it.
@@ -246,9 +247,11 @@
         if (b) { const T = clone(S1), was = housed(S1); let c = 0, ok = true; for (const k of b.S.kinds.values()) { const old = T.kinds.get(k.t.id); for (let i = sum(k.at.map(a => a.l)); i > 0 && ok; i--) { const a = addLevel(T, k.t, false); if (a) c += a.cost; else ok = false; } if (ok) { const x = T.kinds.get(k.t.id); if (old) tune(T, k.t.id); else x.orders = k.orders; } }
           const h = ok && house(T, was); if (h) { c += sum(h.map(x => x.cost)); rows.push({ key: 'at home', S: T, was: S1, goods: ids.map(([id]) => id), cost: c, gain: profit(T) - profit(S1), now: profit(T, START) - profit(S1, START), pay: pay(c, mul => profit(T, mul) - profit(S1, mul)), planet: planets.get(S1.planetId) }); } }
       }
-      let top = null; for (const p of forProfit(within, taken)) { const b = fresh(p.id); if (b && (!top || b.t.gain > top.t.gain)) top = b; } put('best base', top);
+      const found = []; for (const p of forProfit(within, taken, 8)) { const b = fresh(p.id); if (b) found.push(b); }
+      found.sort((a, b) => b.t.gain - a.t.gain); put('best base', found[0]);
+      const tops = found.slice(0, 5).map(b => ({ planet: planets.get(b.id), far: far(planets.get(b.id)), cost: b.g.cost + set(b.id).total, gain: b.t.gain, ship: shipCost(b.t.day), loss: b.t.loss, S: b.g.S }));
       for (const S of olds) { const g = grow(S, { budget, steps: 20 }), gain = profit(g.S) - profit(S); rows.push({ key: 'old base', S: g.S, was: S, list: g.list, cost: g.cost, gain, now: profit(g.S, START) - profit(S, START), pay: pay(g.cost, mul => profit(g.S, mul) - profit(S, mul)), planet: planets.get(S.planetId) }); }
-      return { rows, main, budget };
+      return { rows, tops, main, budget };
     }
     return { uses, compare, far, ctx, run, profit, tune, tuneAll, moves, picks, grow, payback, fromBase, empty, buildFor, fromPlan, together, setupCost, need, room, cost, clone, START, addLevel, house, housed, overhead, planets, types, recipes };
   }

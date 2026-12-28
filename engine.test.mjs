@@ -277,3 +277,8 @@ test('a planned base is big enough for the goods asked for', () => {
   const E = plots(), S = plotState(E), b = E.buildFor(9, new Map([[2, 20]]), S), s = E.run(b.S, 1, 1); assert.ok((s.made.get(2) || 0) >= 20 * .97, String(s.made.get(2)));
   assert.ok(E.room(b.S)[0] >= E.need(b.S)[0]); assert.deepEqual(E.buildFor(9, new Map([[3, 5]]), S).missing, [3]);
 });
+
+test('one day of dumping does not move the typical price', () => {
+  const m = structuredClone(market); m.at = '2026-12-28T10:00:00Z'; m.mats[0].h[3][1] = 10; m.mats[0].a = 40; // API average dragged down
+  assert.equal(GT.model(game, m).price(1), 100); assert.equal(GT.model(game, m, { day: '2026-12-23' }).price(1), 10); assert.equal(GT.model(game, m, { basis: 'now' }).price(1), 100);
+});
