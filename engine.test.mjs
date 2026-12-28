@@ -118,9 +118,9 @@ test('the ship builder figures shown in the game match the API times the server 
   near(GT.flight({ emptyWeight: 500, emitters: 2, reactors: 2, emitter: { acceleration: .25, maxSpeed: 1 }, reactor: { type: 1, fuelConsumption: 1 } }, 500, 4, .5).hours, 1.5);
 });
 
-test('matches six ship builder pages from the game', () => {
+test('matches 14 ship builder pages from the game', () => {
   const basic = { type: 1, acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10, cost: 109 }, long = { type: 7, acceleration: .45, maxSpeed: 12, weight: 40, energyDraw: 15, cost: 160 };
-  const reactor = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, cost: 101 }, fission = { type: 2, weight: 50, energy: 50, fuelConsumption: .1, fuelCapacity: 15, tanks: 4, cost: 133 }, LY = [5, 10, 20, 35, 60];
+  const reactor = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, cost: 101 }, fission = { type: 2, weight: 50, energy: 50, fuelConsumption: .1, fuelCapacity: 15, tanks: 4, cost: 133 }, anti = { type: 3, weight: 200, energy: 250, fuelConsumption: .05, fuelCapacity: 10, tanks: 14, cost: 150 }, LY = [5, 10, 20, 35, 60];
   const small = { 101: 2, 109: 2, 103: 4, 106: 4, 105: 5, 104: 13, 108: 13, 118: 1 };
   const pages = [
     { emitter: basic, capacity: 500, power: .3, reactors: 2, empty: 246, ratio: .8, parts: small, times: ['2:03', '3:28', '6:19', '10:34', '17:40'], fuel: [4.6, 8, 14.9, 25.2, 42.4] },
@@ -128,17 +128,29 @@ test('matches six ship builder pages from the game', () => {
     { emitter: long, capacity: 500, power: .3, reactors: 3, empty: 286, ratio: .76, parts: { 101: 3, 160: 2, 103: 4, 106: 6, 105: 5, 104: 15, 108: 15, 118: 1 }, times: ['1:28', '2:05', '2:57', '3:55', '5:08'], fuel: [4.5, 6.4, 9.1, 12, 15.7] },
     { emitter: basic, capacity: 1000, power: .3, reactors: 2, empty: 371, ratio: .44, parts: { 101: 2, 109: 2, 103: 5, 106: 4, 105: 10, 104: 19, 108: 19, 118: 2 }, times: ['3:26', '5:49', '10:33', '17:40', '29'], fuel: [6.4, 10.9, 19.7, 33, 55] },
     { emitter: basic, capacity: 2000, power: .3, reactors: 2, empty: 621, ratio: .23, parts: { 101: 2, 109: 2, 103: 9, 106: 4, 105: 20, 104: 32, 108: 32, 118: 3 }, times: ['6:07', '10:28', '19:11', '32', '54'], fuel: [11.2, 19, 34.5, 57.9, 96.7] },
+ // tank sizes, shielding and antimatter
+    ...[
+      [{ tank: 3 }, 251, { 106: 6 }, ['2:04', '3:29', '6:21', '10:37', '17:46'], [4.6, 8, 14.9, 25.2, 42.4], 120, 0],
+      [{ tank: 1 }, 240, { 106: 2, 104: 12, 108: 12 }, ['2:02', '3:27', '6:16', '10:31', '17:34'], [4.6, 8, 14.8, 25.1, 42.3], 40, 0],
+      [{ heat: 2 }, 249, { 111: 2 }, ['2:03', '3:29', '6:20', '10:36', '17:44'], [4.6, 8, 14.9, 25.2, 42.4], 80, .1],
+      [{ rad: 2 }, 249, { 81: 2 }, ['2:03', '3:29', '6:20', '10:36', '17:44'], [4.6, 8, 14.9, 25.2, 42.4], 80, .1],
+      [{ heat: 3 }, 263, { 104: 14, 108: 14, 111: 4 }, ['2:05', '3:32', '6:25', '10:45', '17:58'], [4.6, 8.1, 15, 25.3, 42.6], 80, .2],
+      [{ rad: 3 }, 263, { 104: 14, 108: 14, 81: 4 }, ['2:05', '3:32', '6:25', '10:45', '17:58'], [4.6, 8.1, 15, 25.3, 42.6], 80, .2],
+      [{ heat: 3, rad: 3 }, 281, { 104: 15, 108: 15, 111: 4, 81: 4 }, ['2:08', '3:36', '6:32', '10:57', '18:18'], [4.6, 8.1, 15, 25.4, 42.8], 80, .4],
+    ].map(([extra, empty, parts, times, fuel, tank, cut]) => ({ emitter: basic, capacity: 500, power: .3, reactors: 2, empty, extra, parts: { ...small, ...parts }, times, fuel, tank, cut })),
+    { emitter: basic, reactor: anti, capacity: 500, power: .3, reactors: 1, empty: 475, ratio: .62, parts: { 150: 1, 109: 2, 103: 7, 106: 28, 105: 5, 104: 24, 108: 24, 118: 2 }, times: ['2:34', '4:19', '7:50', '13:06', '21:54'], fuel: [.4, .7, 1.2, 2, 3.4], tank: 10, cut: 0 },
     // 80 of 100 reactor energy used: the spare energy does not change the fuel
     { emitter: basic, emitters: 8, reactor: fission, capacity: 5000, power: .3, reactors: 2, empty: 1645, ratio: .36, parts: { 133: 2, 109: 8, 103: 22, 106: 16, 105: 50, 137: 21, 19: 21, 118: 6 }, times: ['4:04', '6:54', '12:34', '21:03', '35'], fuel: [2.3, 3.9, 7.1, 11.9, 19.8] },
   ];
   for (const p of pages) {
-    const n = p.emitters || 2, r = p.reactor || reactor, d = { capacity: p.capacity, emitters: n, emitter: p.emitter, reactor: r, reactors: GTDesign.reactorsFor(p.emitter, n, r) };
-    assert.equal(d.reactors, p.reactors); assert.equal(GTDesign.emptyWeight(d, GTDesign.PARTS), p.empty);
+    const n = p.emitters || 2, r = p.reactor || reactor, d = { capacity: p.capacity, emitters: n, emitter: p.emitter, reactor: r, reactors: GTDesign.reactorsFor(p.emitter, n, r), ...p.extra };
+    assert.equal(d.reactors, p.reactors); assert.equal(Math.round(GTDesign.emptyWeight(d, GTDesign.PARTS)), p.empty);
+    if (p.tank) { assert.equal(GTDesign.tankSize(d), p.tank); near(GTDesign.damageCut(d), p.cut); }
     assert.deepEqual(Object.fromEntries(GTDesign.partList(d, GTDesign.PARTS)), p.parts);
     LY.forEach((ly, i) => {
-      const f = GT.flight({ ...d, emptyWeight: p.empty }, p.capacity, ly, p.power), min = Math.floor(f.hours * 60 + 1e-6), [h, m] = p.times[i].split(':').map(Number);
+      const f = GT.flight({ ...d, emptyWeight: GTDesign.emptyWeight(d, GTDesign.PARTS) }, p.capacity, ly, p.power), min = Math.floor(f.hours * 60 + 1e-6), [h, m] = p.times[i].split(':').map(Number);
       if (m == null) assert.equal(Math.floor(min / 60), h); else assert.equal(min, h * 60 + m, `${p.capacity} t ${p.power} ${ly} ly`);
-      assert.ok(Math.abs(f.fuel - p.fuel[i]) <= .0501, `fuel ${f.fuel} vs ${p.fuel[i]}`); near(f.eff, 1.2 - p.power); assert.ok(Math.abs(f.ratio - p.ratio) <= .0051);
+      assert.ok(Math.abs(f.fuel - p.fuel[i]) <= .0501, `fuel ${f.fuel} vs ${p.fuel[i]}`); near(f.eff, 1.2 - p.power); if (p.ratio) assert.ok(Math.abs(f.ratio - p.ratio) <= .0051);
     });
   }
 });
@@ -158,4 +170,13 @@ test('daily cargo is the full need, whatever the ships can carry', () => {
   // Two buildings feeding each other bring in less than the same buildings apart.
   const apart = [[B(2, 2, 2)], [B(1, 1, 1)]].map(buildingSlots => GTCompany.analyse(game, market, { tech: {} }, [{ ...base, buildingSlots, workforce: wf(300) }], []).bases[0].need.inT), joined = GTCompany.analyse(game, market, { tech: {} }, [{ ...base, workforce: wf(300) }], []).bases[0].need.inT;
   assert.ok(joined < apart[0] + apart[1]);
+});
+
+test('designs pick a tank that lasts the round trip, and shielding only when repairs count', () => {
+  const g = { emitters: [{ type: 1, acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10, cost: 109 }], reactors: [{ type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, fuelId: 110, cost: 101 }] };
+  const base = { emitter: g.emitters[0], reactor: g.reactors[0], emitters: 2, reactors: 2, capacity: 500 }, job = { distance: 20, perDay: 300, backLoad: 1, maxWait: 3, payback: 1000, interval: 1, sleep: 10, refit: true };
+  const cheapKit = id => ({ 110: 10000, 113: 1000 }[id] ?? 1000), dearKit = id => ({ 110: 10000, 113: 50000000 }[id] ?? 1000), D = (o, p = cheapKit) => GTDesign.design(g, p, base, { ...job, ...o });
+  for (const o of [{}, { distance: 60 }, { perDay: 900 }]) { const r = D(o); for (const x of [r.best, ...r.options].filter(Boolean)) assert.ok(x.fuel <= x.tank && x.d.heat === 1 && x.d.rad === 1); }
+  assert.equal(D({ distance: 8 }).best.d.tank, 1); assert.equal(D({}).best.d.tank, 2); assert.equal(D({ tank: 3 }).best.d.tank, 3); assert.equal(D({ heat: 2 }).best.d.heat, 2);
+  const s = D({ countRepairs: true }, dearKit).best; assert.ok(s.d.heat === 3 && s.d.rad === 3); // repairs dear enough to be worth shielding
 });

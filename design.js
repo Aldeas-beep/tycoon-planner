@@ -1,26 +1,34 @@
 // Designs a ship for one job. Flight and fuel rules come from the game wiki and match the game's
-// own simulation. Part counts and hull weight are fitted to five ships in the game's builder
-// (500 to 2,000 t of cargo with Hydrogen Generators, 5,000 t with Fission Reactors, medium tank), so `parts` can be changed.
+// own simulation. Part counts and hull weight are fitted to 14 pages of the game's builder
+// (500 to 2,000 t of cargo with Hydrogen Generators, 5,000 t with Fission Reactors, 500 t with Antimatter).
+// `parts` can be changed. Tank is 1 small, 2 medium, 3 large. Heat and radiation shielding are 1 none, 2 light, 3 heavy.
 (function (root) {
   const PURPOSES = [{ id: 'exchange', name: 'Base to the exchange and back' }]; // add more jobs here
-  // hullBase in t. hull (t) and bays are per 100 t of cargo space. tank (segments) and tankWeight (t) are per
-  // reactor tank; bigTankWeight is for fission and antimatter. The rest are t of empty weight that one part covers.
+  // hullBase in t. hull (t) and bays are per 100 t of cargo space. tank (segments) and the tank weights (t) are per
+  // reactor tank, for a medium tank. Each kind of shielding adds a share of the empty weight,
+  // compounding, known at 500 t of cargo only. The rest are t of empty weight that one part covers.
   // Ships of `heavyFrom` t empty or more take Tiridium plates. That switch point is a guess between 621 and 1,645 t.
-  const PARTS = { hullBase: 21, hull: 25, bays: 1, plate: 20, heavyPlate: 80, heavyFrom: 1000, interior: 75, bridge: 300, tank: 2, tankWeight: 5, bigTankWeight: 4.25 };
+  const PARTS = { hullBase: 21, hull: 25, bays: 1, plate: 20, heavyPlate: 80, heavyFrom: 1000, interior: 75, bridge: 300, tank: 2, tankWeight: 5, fissionTank: 4.25, antimatterTank: 69 / 14, lightAdds: 0.014, heavyAdds: 0.069, lightPiece: 150, heavyPiece: 75 };
   const POWERS = []; for (let p = 20; p <= 100; p += 5) POWERS.push(p / 100);
-  const KIT = 113, ID = { bays: 105, plates: 104, welding: 108, heavyPlates: 137, fusion: 19, interior: 103, tank: 106, bridge: 118 };
+  const KIT = 113, ID = { bays: 105, plates: 104, welding: 108, heavyPlates: 137, fusion: 19, heat: 111, rad: 81, interior: 103, tank: 106, bridge: 118 };
 
   const reactorsFor = (emitter, n, reactor) => Math.max(1, Math.ceil(n * emitter.energyDraw / reactor.energy - 1e-9));
+  const TANK = { 1: { weight: 0.4, segments: 0.5, fuel: 0.5 }, 2: { weight: 1, segments: 1, fuel: 1 }, 3: { weight: 1.5, segments: 1.5, fuel: 1.5 } };
+  const tankSize = d => d.fuelCapacity || d.reactors * d.reactor.fuelCapacity * TANK[d.tank || 2].fuel;
+  const shield = (level, light, heavy) => ({ 2: light, 3: heavy }[level] || 0);
+  const shieldTimes = (d, parts) => [d.heat, d.rad].reduce((t, v) => t * (1 + shield(v, parts.lightAdds, parts.heavyAdds)), 1);
+  const damageCut = d => shield(d.heat, 0.1, 0.2) + shield(d.rad, 0.1, 0.2);
   const tanksOf = d => d.reactors * (d.reactor.tanks || 1);
-  const fixedWeight = (d, parts) => parts.hullBase + d.emitters * d.emitter.weight + d.reactors * d.reactor.weight + tanksOf(d) * (d.reactor.type > 1 ? parts.bigTankWeight : parts.tankWeight);
-  const emptyWeight = (d, parts) => fixedWeight(d, parts) + d.capacity * parts.hull / 100;
+  const fixedWeight = (d, parts) => parts.hullBase + d.emitters * d.emitter.weight + d.reactors * d.reactor.weight + tanksOf(d) * ({ 2: parts.fissionTank, 3: parts.antimatterTank }[d.reactor.type] ?? parts.tankWeight) * TANK[d.tank || 2].weight;
+  const emptyWeight = (d, parts) => (fixedWeight(d, parts) + d.capacity * parts.hull / 100) * shieldTimes(d, parts);
   // Hull weight per 100 t of space, from a real ship's empty weight.
-  const hullFrom = (d, empty, parts = PARTS) => Math.max(1, (empty - fixedWeight(d, parts)) / d.capacity * 100);
+  const hullFrom = (d, empty, parts = PARTS) => Math.max(1, (empty / shieldTimes(d, parts) - fixedWeight(d, parts)) / d.capacity * 100);
   // Everything needed to build a ship, as a Map of material id to count.
   const partList = (d, parts) => {
     const up = n => Math.ceil(n - 1e-9), c = d.capacity / 100, w = emptyWeight(d, parts), heavy = w >= parts.heavyFrom, plates = w / (heavy ? parts.heavyPlate : parts.plate), m = new Map(), add = (id, n) => { if (n > 0) m.set(id, (m.get(id) || 0) + up(n)); };
-    add(d.reactor.cost, d.reactors); add(d.emitter.cost, d.emitters); add(ID.interior, w / parts.interior); add(ID.tank, tanksOf(d) * parts.tank);
-    add(ID.bays, c * parts.bays); add(heavy ? ID.heavyPlates : ID.plates, plates); add(heavy ? ID.fusion : ID.welding, plates); add(ID.bridge, w / parts.bridge); return m;
+    add(d.reactor.cost, d.reactors); add(d.emitter.cost, d.emitters); add(ID.interior, w / parts.interior); add(ID.tank, tanksOf(d) * parts.tank * TANK[d.tank || 2].segments);
+    add(ID.bays, c * parts.bays); add(heavy ? ID.heavyPlates : ID.plates, plates); add(heavy ? ID.fusion : ID.welding, plates); add(ID.bridge, w / parts.bridge);
+    for (const k of ['heat', 'rad']) if (d[k] > 1) add(ID[k], w / shield(d[k], parts.lightPiece, parts.heavyPiece)); return m;
   };
   const priceOf = (list, price) => { let t = 0; for (const [id, n] of list) { const p = price(id); if (p == null) return null; t += p * n; } return t; };
   const buildCost = (d, parts, price) => priceOf(partList(d, parts), price);
@@ -43,44 +51,54 @@
   }
   const legsPerDay = (leg, step, sleep) => 2 * tripsPerDay(leg, leg, step, sleep);
 
-  // Cheapest power for each leg that still moves the daily tonnage with one ship.
+  // Cheapest power for each leg that still moves the daily tonnage with one ship. One tank has to last
+  // the round trip, so the ship only refuels at the exchange, unless `job.refuel` allows it at both ends.
   function run(d, job, parts, price) {
     const fuelPrice = price(d.reactor.fuelId); if (fuelPrice == null || !(job.distance > 0)) return null;
     const s = { ...d, emptyWeight: d.empty || emptyWeight(d, parts), condition: 1, boost: job.boost || 1 };
-    const back = d.capacity * job.backLoad, tank = d.reactors * d.reactor.fuelCapacity;
-    const legs = load => POWERS.map(p => ({ p, ...GT.flight(s, load, job.distance, p) })).filter(f => f.fuel <= tank);
+    const back = d.capacity * job.backLoad, tank = tankSize(d);
+    let most = 0; const legs = load => { const all = POWERS.map(p => ({ p, ...GT.flight(s, load, job.distance, p) })); most += Math.max(...all.map(f => f.fuel)); return all.filter(f => f.fuel <= tank); };
     const out = legs(d.capacity), ret = legs(back), needs = job.perDay / d.capacity, step = job.interval || 1, sleep = job.sleep || 0;
     let best = null, quick = null;
     for (const a of out) for (const b of ret) {
       const x = { out: a, back: b, hours: a.hours + b.hours, fuel: a.fuel + b.fuel };
+      if (!job.refuel && x.fuel > tank) continue;
       const better = !best || x.fuel < best.fuel - 1e-9 || (x.fuel < best.fuel + 1e-9 && x.hours < best.hours);
       if (better && 24 / x.hours >= needs - 1e-9 && tripsPerDay(a.hours, b.hours, step, sleep) >= needs - 1e-9) best = x;
       if (!quick || x.hours < quick.hours) quick = x;
     }
     const x = best || quick; if (!x) return null;
     const cost = buildCost(d, parts, price); if (cost == null) return null;
-    const kit = price(KIT), repair = kit == null ? null : x.hours * 0.004 * Math.ceil(s.emptyWeight / 10) * kit;
+    const kit = price(KIT), repair = kit == null ? null : x.hours * 0.004 * (1 - damageCut(d)) * Math.ceil(s.emptyWeight / 10) * kit;
     const trips = tripsPerDay(x.out.hours, x.back.hours, step, sleep);
-    return { d, ...x, trips, needs, canMove: trips * d.capacity, keepsUp: !!best, empty: s.emptyWeight, fuelPerT: x.fuel * fuelPrice / d.capacity, runPerT: (x.fuel * fuelPrice + (job.countRepairs ? repair || 0 : 0)) / d.capacity, cost, repair, every: d.capacity / job.perDay };
+    return { d, ...x, tank, roomy: most <= tank, trips, needs, canMove: trips * d.capacity, keepsUp: !!best, empty: s.emptyWeight, fuelPerT: x.fuel * fuelPrice / d.capacity, runPerT: (x.fuel * fuelPrice + (job.countRepairs ? repair || 0 : 0)) / d.capacity, cost, repair, every: d.capacity / job.perDay };
   }
 
   // job: {distance, perDay, backLoad 0..1, maxWait days, payback days, boost,
-  // interval and sleep hours, refit (change the current ship, or build another)}; base: the ship to beat.
+  // interval and sleep hours, refit (change the current ship, or build another),
+  // tank, heat and rad (a level, or nothing to let the design choose)}; base: the ship to beat.
   function design(game, price, base, job, parts = PARTS) {
-    const now = run(base, job, parts, price); if (!now) return { now: null, best: null, options: [] };
+    const now = run(base, job, parts, price) || run(base, { ...job, refuel: true }, parts, price); if (!now) return { now: null, best: null, options: [] };
     const top = Math.max(10, job.perDay * job.maxWait), caps = [...new Set(Array.from({ length: 16 }, (_, i) => { const c = top * Math.pow(0.05, 1 - (i + 1) / 16), r = c >= 1000 ? 50 : c >= 100 ? 10 : 1; return Math.min(top, Math.max(1, Math.round(c / r) * r)); }).concat(job.refit || base.capacity <= top ? base.capacity : []))].filter(c => !job.refit || c >= base.capacity); // a refit never gives up cargo space, as removed parts are lost
-    const all = [];
+    const all = [], score = d => {
+      const r = run(d, job, parts, price); if (!r?.keepsUp) return r;
+      r.save = (now.runPerT - r.runPerT) * job.perDay; r.refit = refitCost(base, r.d, parts, price); r.extra = job.refit ? r.refit : r.cost - now.cost; r.allowed = Math.max(0, r.save) * job.payback;
+      r.days = r.extra <= 0 ? 0 : r.save > 0 ? r.extra / r.save : Infinity; r.fits = r.save > 0 && r.extra <= r.allowed;
+      all.push(r); return r;
+    };
     for (const emitter of game.emitters) for (const reactor of game.reactors) for (const capacity of caps) {
       const seen = new Set();
       for (let k = -1; k < 22; k++) {
         const emitters = k < 0 ? base.emitters : Math.max(1, Math.round(capacity * (1 + parts.hull / 100) / 1000 * (0.25 * Math.pow(1.16, k)) * 2));
         if (seen.has(emitters)) continue; seen.add(emitters);
-        const r = run({ emitter, reactor, capacity, emitters, reactors: reactorsFor(emitter, emitters, reactor) }, job, parts, price);
-        if (!r?.keepsUp) continue;
-        r.save = (now.runPerT - r.runPerT) * job.perDay; r.refit = refitCost(base, r.d, parts, price); r.extra = job.refit ? r.refit : r.cost - now.cost; r.allowed = Math.max(0, r.save) * job.payback;
-        r.days = r.extra <= 0 ? 0 : r.save > 0 ? r.extra / r.save : Infinity; r.fits = r.save > 0 && r.extra <= r.allowed;
-        all.push(r);
+        // A smaller tank is lighter, so only try a bigger one when fuel space limits the power.
+        for (const tank of job.tank ? [job.tank] : [1, 2, 3]) if (score({ emitter, reactor, capacity, emitters, reactors: reactorsFor(emitter, emitters, reactor), tank, heat: job.heat || 1, rad: job.rad || 1 })?.roomy) break;
       }
+    }
+    // Shielding adds weight and only saves on repairs, so it is tried on the best designs when repairs count.
+    if (job.countRepairs && !(job.heat && job.rad)) {
+      const top = new Set([...[...all].sort((a, b) => a.runPerT - b.runPerT).slice(0, 150), ...[...all].sort((a, b) => (b.allowed - b.extra) - (a.allowed - a.extra)).slice(0, 50)]);
+      for (const r of top) for (const heat of job.heat ? [job.heat] : [1, 2, 3]) for (const rad of job.rad ? [job.rad] : [1, 2, 3]) if (heat !== r.d.heat || rad !== r.d.rad) score({ ...r.d, heat, rad });
     }
     const near = (a, b) => a.runPerT - b.runPerT || b.d.capacity - a.d.capacity || a.cost - b.cost;
     const fits = all.filter(r => r.fits).sort(near), pick = [], used = new Set();
@@ -97,10 +115,10 @@
     const kit = price(KIT) || 0, all = [];
     for (const d of ships) {
       const s = { ...d, emptyWeight: d.empty || emptyWeight(d, parts), condition: d.condition ?? 1, boost }, fuel = price(d.reactor.fuelId); if (fuel == null) continue;
-      const tank = d.fuelCapacity || d.reactors * d.reactor.fuelCapacity;
+      const tank = tankSize(d);
       const points = POWERS.map(p => ({ p, ...GT.flight(s, d.capacity, distance, p) })).filter(f => f.fuel <= tank && isFinite(f.hours)).map(f => {
         const trips = legsPerDay(f.hours, interval, sleep) / 2 * share;
-        return { ship: d, power: f.p, leg: f.hours, trips, perDay: trips * d.capacity, cost: trips * 2 * (f.fuel * fuel + f.hours * 0.004 * Math.ceil(s.emptyWeight / 10) * kit) };
+        return { ship: d, power: f.p, leg: f.hours, trips, perDay: trips * d.capacity, cost: trips * 2 * (f.fuel * fuel + f.hours * 0.004 * (1 - damageCut(d)) * Math.ceil(s.emptyWeight / 10) * kit) };
       });
       // Keep the points where more cargo a day comes at the lowest extra cost.
       let at = { perDay: 0, cost: 0 };
@@ -118,5 +136,5 @@
       return { cost, ships: [...use.values()] };
     } };
   }
-  root.GTDesign = { fleet, tripsPerDay, legsPerDay, PURPOSES, PARTS, run, design, emptyWeight, hullFrom, partList, refitCost, buildCost, reactorsFor };
+  root.GTDesign = { fleet, tripsPerDay, legsPerDay, PURPOSES, PARTS, run, design, emptyWeight, hullFrom, partList, tankSize, damageCut, refitCost, buildCost, reactorsFor };
 })(typeof window === 'undefined' ? globalThis : window);
