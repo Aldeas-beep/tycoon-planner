@@ -46,14 +46,16 @@ test('ship design keeps to the payback rule', () => {
   const E = (type, a, v, w, d, cost) => ({ type, acceleration: a, maxSpeed: v, weight: w, energyDraw: d, cost, name: 'E' + type }), R = (type, w, e, f, c, fuelId, cost) => ({ type, weight: w, energy: e, fuelConsumption: f, fuelCapacity: c, fuelId, cost, name: 'R' + type });
   const g = { emitters: [E(1, .25, 1, 30, 10, 109), E(6, .35, 3, 40, 10, 160)], reactors: [R(1, 15, 10, .325, 40, 110, 101)] }, P = { 110: 13000, 101: 2150000, 109: 3000000, 160: 6700000, 105: 1050000, 104: 445000, 113: 500000 };
   const base = { emitter: g.emitters[0], reactor: g.reactors[0], emitters: 2, reactors: 2, capacity: 400 }, job = { distance: 40, perDay: 1000, backLoad: 0, maxWait: 3, payback: 7 };
-  assert.equal(GTDesign.emptyWeight(base, GTDesign.PARTS), 190); assert.equal(GTDesign.hullFrom(base, 190), 25);
-  assert.equal(GTDesign.buildCost(base, GTDesign.PARTS, i => P[i]), 2 * 2150000 + 2 * 3000000 + 16 * 1050000 + 16 * 445000);
+  Object.assign(P, { 103: 1350000, 106: 980000, 108: 41500, 118: 2600000 });
+  assert.equal(GTDesign.emptyWeight(base, GTDesign.PARTS), 221); assert.equal(GTDesign.hullFrom(base, 221), 25);
+  assert.equal(GTDesign.refitCost(base, base, GTDesign.PARTS, i => P[i]), 0);
   for (const payback of [1, 7, 60]) { const o = GTDesign.design(g, i => P[i], base, { ...job, payback });
     for (const x of [o.best, ...o.options]) { assert.ok(x.extra <= x.save * payback && x.trips * x.d.capacity >= 1000 - 1e-6 && x.d.capacity <= 3000); assert.ok(x.runPerT >= o.best.runPerT); } }
   const a = GTDesign.design(g, i => P[i], base, job), b = GTDesign.design(g, i => P[i], base, { ...job, payback: 60 }); assert.ok(b.best.runPerT <= a.best.runPerT);
 });
-test('efficiency floor from update 23', () => { const s = { emptyWeight: 1, emitters: 1, reactors: 1, emitter: { acceleration: 1, maxSpeed: 9 }, reactor: { type: 3, fuelConsumption: 1 } };
-  assert.equal(GT.flight(s, 0, 9, 1).fuel, GT.flight(s, 0, 9, .5).fuel); });
+test('full power runs every reactor at 20% efficiency, as the game shows', () => { for (const type of [1, 2, 3]) {
+  const s = { emptyWeight: 1, emitters: 1, reactors: 1, emitter: { acceleration: 1, maxSpeed: 9 }, reactor: { type, fuelConsumption: 1 } }, a = GT.flight(s, 0, 9, 1), b = GT.flight(s, 0, 9, .5);
+  assert.ok(Math.abs(a.eff - .2) < 1e-9 && Math.abs(a.fuel / b.fuel - .7 / .2) < 1e-9); } });
 
 const flat = (perDay, rate) => ({ perDay, plan: n => ({ cost: n * rate, ships: [] }) }), near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
 const B = (rId, type, level) => ({ status: 2, building: { type, level, cond: 1, task: rId && { rId } } });
@@ -107,11 +109,40 @@ test('designs respect the hours you can send ships', () => {
   const e = { type: 1, acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10, cost: 2 }, q = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 400, fuelId: 1, cost: 2 }, d = { emitter: e, reactor: q, emitters: 3, reactors: 3, capacity: 400 };
   const f = o => GTDesign.run(d, { distance: 40, perDay: 400, backLoad: 1, interval: 1, sleep: 0, ...o }, GTDesign.PARTS, () => 1000), free = f({}), asleep = f({ sleep: 10 });
   assert.ok(free.keepsUp && asleep.keepsUp && asleep.fuel >= free.fuel && asleep.trips >= asleep.needs - 1e-9); near(asleep.canMove, asleep.trips * 400); assert.ok(f({ sleep: 23 }).trips <= 1);
-  near(free.out.eff, Math.max(.45, 1.2 - free.out.p));
+  near(free.out.eff, 1.2 - free.out.p);
 });
 test('the ship builder figures shown in the game match the API times the server speed', () => {
   const api = [[.25, 1], [.85, 1.4], [.3, 2.5], [.4, 5], [1.05, 1.65], [.35, 3], [.45, 12]], game = [[4, 4], [13.6, 5.6], [4.8, 10], [6.4, 20], [16.8, 6.6], [5.6, 12], [7.2, 48]];
   api.forEach(([a, v], i) => { near(a * 16, game[i][0]); near(v * 4, game[i][1]); });
   // so flying a full-power-ratio ship on the game's figures gives our time: 4 ly at 4 ly/h with 4 ly/h² takes 1.5 h
   near(GT.flight({ emptyWeight: 500, emitters: 2, reactors: 2, emitter: { acceleration: .25, maxSpeed: 1 }, reactor: { type: 1, fuelConsumption: 1 } }, 500, 4, .5).hours, 1.5);
+});
+
+test('matches four ship builder pages from the game', () => {
+  const basic = { type: 1, acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10, cost: 109 }, long = { type: 7, acceleration: .45, maxSpeed: 12, weight: 40, energyDraw: 15, cost: 160 };
+  const reactor = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, cost: 101 }, LY = [5, 10, 20, 35, 60];
+  const small = { 101: 2, 109: 2, 103: 4, 106: 4, 105: 5, 104: 13, 108: 13, 118: 1 };
+  const pages = [
+    { emitter: basic, capacity: 500, power: .3, reactors: 2, empty: 246, ratio: .8, parts: small, times: ['2:03', '3:28', '6:19', '10:34', '17:40'], fuel: [4.6, 8, 14.9, 25.2, 42.4] },
+    { emitter: basic, capacity: 500, power: 1, reactors: 2, empty: 246, ratio: 2.68, parts: small, times: ['1:13', '2:13', '4:13', '7:13', '12:12'], fuel: [20.6, 36, 66.9, 113.3, 190.6] },
+    { emitter: long, capacity: 500, power: .3, reactors: 3, empty: 286, ratio: .76, parts: { 101: 3, 160: 2, 103: 4, 106: 6, 105: 5, 104: 15, 108: 15, 118: 1 }, times: ['1:28', '2:05', '2:57', '3:55', '5:08'], fuel: [4.5, 6.4, 9.1, 12, 15.7] },
+    { emitter: basic, capacity: 1000, power: .3, reactors: 2, empty: 371, ratio: .44, parts: { 101: 2, 109: 2, 103: 5, 106: 4, 105: 10, 104: 19, 108: 19, 118: 2 }, times: ['3:26', '5:49', '10:33', '17:40', '29'], fuel: [6.4, 10.9, 19.7, 33, 55] },
+  ];
+  for (const p of pages) {
+    const d = { capacity: p.capacity, emitters: 2, emitter: p.emitter, reactor, reactors: GTDesign.reactorsFor(p.emitter, 2, reactor) };
+    assert.equal(d.reactors, p.reactors); assert.equal(GTDesign.emptyWeight(d, GTDesign.PARTS), p.empty);
+    assert.deepEqual(Object.fromEntries(GTDesign.partList(d, GTDesign.PARTS)), p.parts);
+    LY.forEach((ly, i) => {
+      const f = GT.flight({ ...d, emptyWeight: p.empty }, p.capacity, ly, p.power), min = Math.floor(f.hours * 60 + 1e-6), [h, m] = p.times[i].split(':').map(Number);
+      if (m == null) assert.equal(Math.floor(min / 60), h); else assert.equal(min, h * 60 + m, `${p.capacity} t ${p.power} ${ly} ly`);
+      assert.ok(Math.abs(f.fuel - p.fuel[i]) <= .0501, `fuel ${f.fuel} vs ${p.fuel[i]}`); near(f.eff, 1.2 - p.power); assert.ok(Math.abs(f.ratio - p.ratio) <= .0051);
+    });
+  }
+});
+
+test('refits count new parts only and still meet the payback rule', () => {
+  const E = (type, a, v, w, cost) => ({ type, acceleration: a, maxSpeed: v, weight: w, energyDraw: 10, cost }), R = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, fuelId: 110, cost: 101 };
+  const g = { emitters: [E(1, .25, 1, 30, 109), E(6, .35, 3, 40, 160)], reactors: [R] }, P = { 110: 13000, 101: 2150000, 109: 3000000, 160: 6700000, 105: 1050000, 104: 445000, 113: 500000, 103: 1350000, 106: 980000, 108: 41500, 118: 2600000 };
+  const base = { emitter: g.emitters[0], reactor: R, emitters: 2, reactors: 2, capacity: 400 }, o = GTDesign.design(g, i => P[i], base, { distance: 40, perDay: 200, backLoad: 1, maxWait: 3, payback: 60, interval: 1, sleep: 10, refit: true });
+  assert.ok(o.best && o.best.extra === o.best.refit && o.best.refit <= o.best.save * 60); assert.equal(GTDesign.refitCost(base, { ...base, emitter: g.emitters[1] }, GTDesign.PARTS, i => P[i]), 2 * 6700000 + 445000 + 41500);
 });

@@ -1,19 +1,30 @@
-// Designs a ship for one job. Flight and fuel rules come from the game wiki. The game does not
-// publish hull weight or part counts, so `parts` holds estimates the player can change.
+// Designs a ship for one job. Flight and fuel rules come from the game wiki and match the game's
+// own simulation. Part counts and hull weight are fitted to three ships in the game's builder
+// (500 to 1,000 t of cargo, Hydrogen Generators, medium tank), so `parts` can be changed.
 (function (root) {
   const PURPOSES = [{ id: 'exchange', name: 'Base to the exchange and back' }]; // add more jobs here
-  const PARTS = { hull: 25, bays: 4, plates: 4, emitter: 1, reactor: 1 }; // hull t, bays and plates are per 100 t of cargo space
+  // hullBase in t. hull (t), bays, interior and bridge are per 100 t of cargo space, with interiorBase kits on top.
+  // tank (segments) and tankWeight (t) are per reactor tank. One Hull Plate and one Welding Kit cover `plate` t of empty weight.
+  const PARTS = { hullBase: 21, hull: 25, bays: 1, plate: 20, interiorBase: 3, interior: 0.2, bridge: 0.2, tank: 2, tankWeight: 5 };
   const POWERS = []; for (let p = 20; p <= 100; p += 5) POWERS.push(p / 100);
-  const BAY = 105, PLATE = 104, KIT = 113;
+  const KIT = 113, ID = { bays: 105, plates: 104, welding: 108, interior: 103, tank: 106, bridge: 118 };
 
   const reactorsFor = (emitter, n, reactor) => Math.max(1, Math.ceil(n * emitter.energyDraw / reactor.energy - 1e-9));
-  const emptyWeight = (d, parts) => d.capacity * parts.hull / 100 + d.emitters * d.emitter.weight + d.reactors * d.reactor.weight;
+  const tanksOf = d => d.reactors * (d.reactor.tanks || 1);
+  const fixedWeight = (d, parts) => parts.hullBase + d.emitters * d.emitter.weight + d.reactors * d.reactor.weight + tanksOf(d) * parts.tankWeight;
+  const emptyWeight = (d, parts) => fixedWeight(d, parts) + d.capacity * parts.hull / 100;
   // Hull weight per 100 t of space, from a real ship's empty weight.
-  const hullFrom = (d, empty) => Math.max(1, (empty - d.emitters * d.emitter.weight - d.reactors * d.reactor.weight) / d.capacity * 100);
-  const buildCost = (d, parts, price) => {
-    const list = [[d.emitter.cost, d.emitters * parts.emitter], [d.reactor.cost, d.reactors * parts.reactor], [BAY, d.capacity / 100 * parts.bays], [PLATE, d.capacity / 100 * parts.plates]];
-    let t = 0; for (const [id, n] of list) { if (!n) continue; const p = price(id); if (p == null) return null; t += p * Math.ceil(n - 1e-9); } return t;
+  const hullFrom = (d, empty, parts = PARTS) => Math.max(1, (empty - fixedWeight(d, parts)) / d.capacity * 100);
+  // Everything needed to build a ship, as a Map of material id to count.
+  const partList = (d, parts) => {
+    const up = n => Math.ceil(n - 1e-9), c = d.capacity / 100, plates = emptyWeight(d, parts) / parts.plate, m = new Map(), add = (id, n) => { if (n > 0) m.set(id, (m.get(id) || 0) + up(n)); };
+    add(d.reactor.cost, d.reactors); add(d.emitter.cost, d.emitters); add(ID.interior, parts.interiorBase + c * parts.interior); add(ID.tank, tanksOf(d) * parts.tank);
+    add(ID.bays, c * parts.bays); add(ID.plates, plates); add(ID.welding, plates); add(ID.bridge, Math.max(1, c * parts.bridge)); return m;
   };
+  const priceOf = (list, price) => { let t = 0; for (const [id, n] of list) { const p = price(id); if (p == null) return null; t += p * n; } return t; };
+  const buildCost = (d, parts, price) => priceOf(partList(d, parts), price);
+  // The game reuses matching parts of the old ship and refunds nothing for the rest.
+  const refitCost = (from, to, parts, price) => { const have = partList(from, parts); return priceOf([...partList(to, parts)].map(([id, n]) => [id, Math.max(0, n - (have.get(id) || 0))]), price); };
 
   // Round trips a ship can make a day. It can only leave every `step` hours while the player is
   // awake. `sleep` hours in a row each day have no dispatches, though a ship in flight keeps going.
@@ -53,19 +64,19 @@
   }
 
   // job: {distance, perDay, backLoad 0..1, maxWait days, payback days, boost,
-  // interval and sleep hours}; base: the ship to beat.
+  // interval and sleep hours, refit (change the current ship, or build another)}; base: the ship to beat.
   function design(game, price, base, job, parts = PARTS) {
     const now = run(base, job, parts, price); if (!now) return { now: null, best: null, options: [] };
-    const top = Math.max(10, job.perDay * job.maxWait), caps = [...new Set(Array.from({ length: 16 }, (_, i) => { const c = top * Math.pow(0.05, 1 - (i + 1) / 16), r = c >= 1000 ? 50 : c >= 100 ? 10 : 1; return Math.min(top, Math.max(1, Math.round(c / r) * r)); }))];
+    const top = Math.max(10, job.perDay * job.maxWait), caps = [...new Set(Array.from({ length: 16 }, (_, i) => { const c = top * Math.pow(0.05, 1 - (i + 1) / 16), r = c >= 1000 ? 50 : c >= 100 ? 10 : 1; return Math.min(top, Math.max(1, Math.round(c / r) * r)); }).concat(job.refit || base.capacity <= top ? base.capacity : []))].filter(c => !job.refit || c >= base.capacity); // a refit never gives up cargo space, as removed parts are lost
     const all = [];
     for (const emitter of game.emitters) for (const reactor of game.reactors) for (const capacity of caps) {
       const seen = new Set();
-      for (let k = 0; k < 22; k++) {
-        const emitters = Math.max(1, Math.round(capacity * (1 + parts.hull / 100) / 1000 * (0.25 * Math.pow(1.16, k)) * 2));
+      for (let k = -1; k < 22; k++) {
+        const emitters = k < 0 ? base.emitters : Math.max(1, Math.round(capacity * (1 + parts.hull / 100) / 1000 * (0.25 * Math.pow(1.16, k)) * 2));
         if (seen.has(emitters)) continue; seen.add(emitters);
         const r = run({ emitter, reactor, capacity, emitters, reactors: reactorsFor(emitter, emitters, reactor) }, job, parts, price);
         if (!r?.keepsUp) continue;
-        r.save = (now.runPerT - r.runPerT) * job.perDay; r.extra = r.cost - now.cost; r.allowed = Math.max(0, r.save) * job.payback;
+        r.save = (now.runPerT - r.runPerT) * job.perDay; r.refit = refitCost(base, r.d, parts, price); r.extra = job.refit ? r.refit : r.cost - now.cost; r.allowed = Math.max(0, r.save) * job.payback;
         r.days = r.extra <= 0 ? 0 : r.save > 0 ? r.extra / r.save : Infinity; r.fits = r.save > 0 && r.extra <= r.allowed;
         all.push(r);
       }
@@ -106,5 +117,5 @@
       return { cost, ships: [...use.values()] };
     } };
   }
-  root.GTDesign = { fleet, tripsPerDay, legsPerDay, PURPOSES, PARTS, run, design, emptyWeight, hullFrom, buildCost, reactorsFor };
+  root.GTDesign = { fleet, tripsPerDay, legsPerDay, PURPOSES, PARTS, run, design, emptyWeight, hullFrom, partList, refitCost, buildCost, reactorsFor };
 })(typeof window === 'undefined' ? globalThis : window);
