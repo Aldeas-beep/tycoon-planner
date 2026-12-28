@@ -46,11 +46,23 @@
       const repair = p ? p.repair * w.eff * k[j] * w.level : 0, before = sales - inputs.reduce((t, i) => t + i.cost, 0) - wages - repair, shipOut = outTons * rate, shipIn = inTons * rate;
       return { p, units, sales, inputs, wages, repair, outTons, inTons, supTons: sup, shipOut, shipIn, before, profit: before - shipOut - shipIn, k: k[j] };
     });
-    return { lines, profit: lines.reduce((t, l) => t + l.profit, 0), outT, inT, supT, wantSup: z.tons, K, rate, trip, fed, supplyLimit: Math.min(1, ...works.map((w, j) => (w.p ? supplyK[j] : 1))), outLimit: fo };
+    return { lines, profit: lines.reduce((t, l) => t + l.profit, 0), outT, inT, supT, inn: z.inn, out: z.out, made: z.made, wantSup: z.tons, K, rate, trip, fed, supplyLimit: Math.min(1, ...works.map((w, j) => (w.p ? supplyK[j] : 1))), outLimit: fo };
   }
 
   const NUM = ['units', 'sales', 'wages', 'repair', 'outTons', 'inTons', 'supTons', 'shipOut', 'shipIn', 'before', 'profit'];
   const total = list => { const o = { ...list[0], inputs: list[0].inputs.map(i => ({ ...i })) }; for (const l of list.slice(1)) { for (const f of NUM) o[f] += l[f]; l.inputs.forEach((i, n) => { for (const f of ['q', 'cost', 'tons']) o.inputs[n][f] += i[f]; }); } return o; };
+
+  // Tonnes a base would move each day if ships were never short: worker supplies and ingredients
+  // it doesn't make itself coming in, and finished goods it doesn't use going out.
+  function cargo(m, works, rates) {
+    const s = simulate(m, works, rates, null), items = new Map(), mat = id => m.mat.get(id) || { n: '#' + id, w: 0 };
+    const add = (id, kind, q) => { if (!(q > 1e-9)) return; const x = items.get(id) || { mat: mat(id), workers: 0, ingredients: 0, tons: 0 }; x[kind] += q; x.tons += q * (mat(id).w || 0); items.set(id, x); };
+    for (const [id, q] of rates) add(id, 'workers', q - get(s.made, id));
+    for (const [id, q] of s.inn) add(id, 'ingredients', q);
+    const byTons = (a, b) => b.tons - a.tons;
+    return { inT: s.inT, supT: s.supT, ingT: s.inT - s.supT, outT: s.outT, busiest: Math.max(s.inT, s.outT), coming: [...items.values()].sort(byTons), leaving: [...s.out].filter(([, q]) => q > 1e-9).map(([id, q]) => ({ mat: mat(id), q, tons: q * (mat(id).w || 0) })).sort(byTons),
+      idle: works.filter(w => !w.busy).length, unknown: works.filter(w => w.busy && !w.p).length, slow: works.some(w => w.p && w.eff < 0.995) };
+  }
 
   // fleetFor(planet, share) gives the ships' capacity on a route, or null when shipping is not counted.
   function analyse(game, market, setup, bases, warehouses, fleetFor = () => null) {
@@ -88,12 +100,12 @@
       const use = new Map(rates); now.lines.forEach(l => { if (!l.p) return; for (const i of l.inputs) plus(use, i.mat.id, i.q); plus(use, l.p.r.out[0], -l.units); });
       const store = b.warehouse?.mats ? b.warehouse : wh.get(b.warehouseId), stock = new Map((store?.mats || []).map(x => [x.id, x.am]));
       const low = store ? [...use].filter(([, v]) => v > 1e-6).map(([id, v]) => ({ mat: mat.get(id) || { n: '#' + id }, perDay: v, stock: get(stock, id), days: get(stock, id) / v })).filter(x => x.days < 3).sort((a, c) => a.days - c.days) : [];
-      return { id: b.id, name: b.name || planet?.n || 'Base', planet, planetId: b.planetId, free: (b.buildingSlots || []).filter(s => s.status === 1 && !s.building).length, lines, low, stockKnown: !!store, day: now, ship: fleet, profit: lines.reduce((t, l) => t + (l.known ? l.profit : 0), 0), gain: Math.max(0, ...lines.map(l => l.gain)) };
+      return { id: b.id, name: b.name || planet?.n || 'Base', planet, planetId: b.planetId, free: (b.buildingSlots || []).filter(s => s.status === 1 && !s.building).length, lines, low, stockKnown: !!store, day: now, need: cargo(m, works, rates), ship: fleet, profit: lines.reduce((t, l) => t + (l.known ? l.profit : 0), 0), gain: Math.max(0, ...lines.map(l => l.gain)) };
     });
     const all = new Map(), atEx = new Map();
     for (const w of warehouses) for (const x of w.mats || []) { plus(all, x.id, x.am); if (w.type === 3) plus(atEx, x.id, x.am); }
     const stock = [...all].map(([id, am]) => ({ mat: mat.get(id) || { n: '#' + id }, am, atEx: get(atEx, id), usual: any.usual(id), now: any.buyPrice(id) })).map(x => ({ ...x, value: x.am * (x.usual || 0) })).sort((a, b) => b.value - a.value);
     return { bases: out, stock, worth: stock.reduce((t, x) => t + x.value, 0) };
   }
-  root.GTCompany = { analyse, simulate };
+  root.GTCompany = { analyse, simulate, cargo };
 })(typeof window === 'undefined' ? globalThis : window);

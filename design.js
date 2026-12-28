@@ -1,11 +1,11 @@
 // Designs a ship for one job. Flight and fuel rules come from the game wiki and match the game's
-// own simulation. Part counts and hull weight are fitted to four ships in the game's builder
-// (500 to 1,000 t of cargo with Hydrogen Generators, 5,000 t with Fission Reactors, medium tank), so `parts` can be changed.
+// own simulation. Part counts and hull weight are fitted to five ships in the game's builder
+// (500 to 2,000 t of cargo with Hydrogen Generators, 5,000 t with Fission Reactors, medium tank), so `parts` can be changed.
 (function (root) {
   const PURPOSES = [{ id: 'exchange', name: 'Base to the exchange and back' }]; // add more jobs here
   // hullBase in t. hull (t) and bays are per 100 t of cargo space. tank (segments) and tankWeight (t) are per
   // reactor tank; bigTankWeight is for fission and antimatter. The rest are t of empty weight that one part covers.
-  // Ships of `heavyFrom` t empty or more take Tiridium plates. That switch point is a guess between 371 and 1,645 t.
+  // Ships of `heavyFrom` t empty or more take Tiridium plates. That switch point is a guess between 621 and 1,645 t.
   const PARTS = { hullBase: 21, hull: 25, bays: 1, plate: 20, heavyPlate: 80, heavyFrom: 1000, interior: 75, bridge: 300, tank: 2, tankWeight: 5, bigTankWeight: 4.25 };
   const POWERS = []; for (let p = 20; p <= 100; p += 5) POWERS.push(p / 100);
   const KIT = 113, ID = { bays: 105, plates: 104, welding: 108, heavyPlates: 137, fusion: 19, interior: 103, tank: 106, bridge: 118 };

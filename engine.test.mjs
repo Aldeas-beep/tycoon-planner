@@ -118,7 +118,7 @@ test('the ship builder figures shown in the game match the API times the server 
   near(GT.flight({ emptyWeight: 500, emitters: 2, reactors: 2, emitter: { acceleration: .25, maxSpeed: 1 }, reactor: { type: 1, fuelConsumption: 1 } }, 500, 4, .5).hours, 1.5);
 });
 
-test('matches five ship builder pages from the game', () => {
+test('matches six ship builder pages from the game', () => {
   const basic = { type: 1, acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10, cost: 109 }, long = { type: 7, acceleration: .45, maxSpeed: 12, weight: 40, energyDraw: 15, cost: 160 };
   const reactor = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 40, tanks: 1, cost: 101 }, fission = { type: 2, weight: 50, energy: 50, fuelConsumption: .1, fuelCapacity: 15, tanks: 4, cost: 133 }, LY = [5, 10, 20, 35, 60];
   const small = { 101: 2, 109: 2, 103: 4, 106: 4, 105: 5, 104: 13, 108: 13, 118: 1 };
@@ -127,6 +127,7 @@ test('matches five ship builder pages from the game', () => {
     { emitter: basic, capacity: 500, power: 1, reactors: 2, empty: 246, ratio: 2.68, parts: small, times: ['1:13', '2:13', '4:13', '7:13', '12:12'], fuel: [20.6, 36, 66.9, 113.3, 190.6] },
     { emitter: long, capacity: 500, power: .3, reactors: 3, empty: 286, ratio: .76, parts: { 101: 3, 160: 2, 103: 4, 106: 6, 105: 5, 104: 15, 108: 15, 118: 1 }, times: ['1:28', '2:05', '2:57', '3:55', '5:08'], fuel: [4.5, 6.4, 9.1, 12, 15.7] },
     { emitter: basic, capacity: 1000, power: .3, reactors: 2, empty: 371, ratio: .44, parts: { 101: 2, 109: 2, 103: 5, 106: 4, 105: 10, 104: 19, 108: 19, 118: 2 }, times: ['3:26', '5:49', '10:33', '17:40', '29'], fuel: [6.4, 10.9, 19.7, 33, 55] },
+    { emitter: basic, capacity: 2000, power: .3, reactors: 2, empty: 621, ratio: .23, parts: { 101: 2, 109: 2, 103: 9, 106: 4, 105: 20, 104: 32, 108: 32, 118: 3 }, times: ['6:07', '10:28', '19:11', '32', '54'], fuel: [11.2, 19, 34.5, 57.9, 96.7] },
     // 80 of 100 reactor energy used: the spare energy does not change the fuel
     { emitter: basic, emitters: 8, reactor: fission, capacity: 5000, power: .3, reactors: 2, empty: 1645, ratio: .36, parts: { 133: 2, 109: 8, 103: 22, 106: 16, 105: 50, 137: 21, 19: 21, 118: 6 }, times: ['4:04', '6:54', '12:34', '21:03', '35'], fuel: [2.3, 3.9, 7.1, 11.9, 19.8] },
   ];
@@ -147,4 +148,14 @@ test('refits count new parts only and still meet the payback rule', () => {
   const g = { emitters: [E(1, .25, 1, 30, 109), E(6, .35, 3, 40, 160)], reactors: [R] }, P = { 110: 13000, 101: 2150000, 109: 3000000, 160: 6700000, 105: 1050000, 104: 445000, 113: 500000, 103: 1350000, 106: 980000, 108: 41500, 118: 2600000 };
   const base = { emitter: g.emitters[0], reactor: R, emitters: 2, reactors: 2, capacity: 400 }, o = GTDesign.design(g, i => P[i], base, { distance: 40, perDay: 200, backLoad: 1, maxWait: 3, payback: 60, interval: 1, sleep: 10, refit: true });
   assert.ok(o.best && o.best.extra === o.best.refit && o.best.refit <= o.best.save * 60); assert.equal(GTDesign.refitCost(base, { ...base, emitter: g.emitters[1] }, GTDesign.PARTS, i => P[i]), 2 * 6700000 + 445000 + 41500 + 1350000);
+});
+
+test('daily cargo is the full need, whatever the ships can carry', () => {
+  const base = { id: 1, planetId: 9, buildingSlots: [B(2, 2, 2), B(1, 1, 1), B(0, 1, 1)], workforce: wf(300, [{ matId: 3, rate: 6 }]) }, run = f => GTCompany.analyse(game, market, { tech: {} }, [base], [], f).bases[0];
+  const free = run(() => null), short = run(() => flat(3, 1)), n = free.need, sum = l => l.reduce((t, x) => t + x.tons, 0);
+  assert.ok(n.inT > 3 && short.day.inT <= 3 + 1e-6); near(short.need.inT, n.inT); near(short.need.outT, n.outT); near(free.day.inT, n.inT); near(free.day.outT, n.outT);
+  near(sum(n.coming), n.inT); near(sum(n.leaving), n.outT); near(n.supT + n.ingT, n.inT); near(n.busiest, Math.max(n.inT, n.outT)); assert.equal(n.idle, 1); assert.equal(n.unknown, 0);
+  // Two buildings feeding each other bring in less than the same buildings apart.
+  const apart = [[B(2, 2, 2)], [B(1, 1, 1)]].map(buildingSlots => GTCompany.analyse(game, market, { tech: {} }, [{ ...base, buildingSlots, workforce: wf(300) }], []).bases[0].need.inT), joined = GTCompany.analyse(game, market, { tech: {} }, [{ ...base, workforce: wf(300) }], []).bases[0].need.inT;
+  assert.ok(joined < apart[0] + apart[1]);
 });
