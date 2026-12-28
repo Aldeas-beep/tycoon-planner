@@ -49,7 +49,7 @@ test('ship design keeps to the payback rule', () => {
   assert.equal(GTDesign.emptyWeight(base, GTDesign.PARTS), 190); assert.equal(GTDesign.hullFrom(base, 190), 25);
   assert.equal(GTDesign.buildCost(base, GTDesign.PARTS, i => P[i]), 2 * 2150000 + 2 * 3000000 + 16 * 1050000 + 16 * 445000);
   for (const payback of [1, 7, 60]) { const o = GTDesign.design(g, i => P[i], base, { ...job, payback });
-    for (const x of [o.best, ...o.options]) { assert.ok(x.extra <= x.save * payback && x.hours <= 24 * x.d.capacity / 1000 + 1e-9 && x.d.capacity <= 3000); assert.ok(x.runPerT >= o.best.runPerT); } }
+    for (const x of [o.best, ...o.options]) { assert.ok(x.extra <= x.save * payback && x.trips * x.d.capacity >= 1000 - 1e-6 && x.d.capacity <= 3000); assert.ok(x.runPerT >= o.best.runPerT); } }
   const a = GTDesign.design(g, i => P[i], base, job), b = GTDesign.design(g, i => P[i], base, { ...job, payback: 60 }); assert.ok(b.best.runPerT <= a.best.runPerT);
 });
 test('efficiency floor from update 23', () => { const s = { emptyWeight: 1, emitters: 1, reactors: 1, emitter: { acceleration: 1, maxSpeed: 9 }, reactor: { type: 3, fuelConsumption: 1 } };
@@ -100,4 +100,18 @@ test('limits hold for many mixes, and every sum adds up', () => {
     assert.ok(d.outT <= K + 1e-5 && d.inT <= K + 1e-5, `K ${K}: out ${d.outT} in ${d.inT}`); a.lines.forEach(l => { adds(l.sum); assert.ok(l.ship >= 0 && l.ship <= 1 + 1e-9); });
     near(d.lines.reduce((t, l) => t + l.shipOut + l.shipIn, 0), d.trip.cost); assert.ok(d.outT >= last - 1e-5); last = d.outT;
   } }
+});
+
+test('designs respect the hours you can send ships', () => {
+  const T = GTDesign.tripsPerDay; near(T(3, 5, 1, 0), 3); near(T(3, 5, 1, 10), 2); near(T(2.2, 1.1, 1, 10), 3); near(T(6, 6, 1, 10), 1.5); near(T(.4, .4, .5, 10), 14); near(T(3, 3, 5, 10), 1.5);
+  const e = { type: 1, acceleration: .25, maxSpeed: 1, weight: 30, energyDraw: 10, cost: 2 }, q = { type: 1, weight: 15, energy: 10, fuelConsumption: .325, fuelCapacity: 400, fuelId: 1, cost: 2 }, d = { emitter: e, reactor: q, emitters: 3, reactors: 3, capacity: 400 };
+  const f = o => GTDesign.run(d, { distance: 40, perDay: 400, backLoad: 1, interval: 1, sleep: 0, ...o }, GTDesign.PARTS, () => 1000), free = f({}), asleep = f({ sleep: 10 });
+  assert.ok(free.keepsUp && asleep.keepsUp && asleep.fuel >= free.fuel && asleep.trips >= asleep.needs - 1e-9); near(asleep.canMove, asleep.trips * 400); assert.ok(f({ sleep: 23 }).trips <= 1);
+  near(free.out.eff, Math.max(.45, 1.2 - free.out.p));
+});
+test('the ship builder figures shown in the game match the API times the server speed', () => {
+  const api = [[.25, 1], [.85, 1.4], [.3, 2.5], [.4, 5], [1.05, 1.65], [.35, 3], [.45, 12]], game = [[4, 4], [13.6, 5.6], [4.8, 10], [6.4, 20], [16.8, 6.6], [5.6, 12], [7.2, 48]];
+  api.forEach(([a, v], i) => { near(a * 16, game[i][0]); near(v * 4, game[i][1]); });
+  // so flying a full-power-ratio ship on the game's figures gives our time: 4 ly at 4 ly/h with 4 ly/h² takes 1.5 h
+  near(GT.flight({ emptyWeight: 500, emitters: 2, reactors: 2, emitter: { acceleration: .25, maxSpeed: 1 }, reactor: { type: 1, fuelConsumption: 1 } }, 500, 4, .5).hours, 1.5);
 });

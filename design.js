@@ -15,26 +15,45 @@
     let t = 0; for (const [id, n] of list) { if (!n) continue; const p = price(id); if (p == null) return null; t += p * Math.ceil(n - 1e-9); } return t;
   };
 
+  // Round trips a ship can make a day. It can only leave every `step` hours while the player is
+  // awake. `sleep` hours in a row each day have no dispatches, though a ship in flight keeps going.
+  const memo = new Map();
+  function tripsPerDay(out, back, step, sleep) {
+    step = Math.max(0.05, step); const awake = 24 - Math.min(23.9, Math.max(0, sleep)), e = 1e-6, up = h => Math.ceil(h / step - e) * step;
+    if (awake >= 24) return 24 / (up(out) + up(back));
+    // When the day divides evenly into slots, only the rounded times matter, so answers repeat.
+    const even = Math.abs(24 / step - Math.round(24 / step)) < e; if (even) { out = up(out); back = up(back); }
+    const key = even ? `${Math.round(out / step)},${Math.round(back / step)},${step},${sleep}` : ''; if (even && memo.has(key)) return memo.get(key);
+    const leave = t => { const day = Math.floor((t + e) / 24), slot = Math.max(0, Math.ceil((t - day * 24) / step - e)) * step; return slot < awake - e ? day * 24 + slot : (day + 1) * 24; };
+    const seen = new Map(); let t = 0, r;
+    for (let n = 0; ; n++) { const at = Math.round((t % 24) * 1e4); if (seen.has(at)) { const [m, from] = seen.get(at); r = (n - m) / ((t - from) / 24); break; } seen.set(at, [n, t]); t = leave(leave(t + out) + back); }
+    if (even) { if (memo.size > 20000) memo.clear(); memo.set(key, r); } return r;
+  }
+  const legsPerDay = (leg, step, sleep) => 2 * tripsPerDay(leg, leg, step, sleep);
+
   // Cheapest power for each leg that still moves the daily tonnage with one ship.
   function run(d, job, parts, price) {
     const fuelPrice = price(d.reactor.fuelId); if (fuelPrice == null || !(job.distance > 0)) return null;
     const s = { ...d, emptyWeight: d.empty || emptyWeight(d, parts), condition: 1, boost: job.boost || 1 };
     const back = d.capacity * job.backLoad, tank = d.reactors * d.reactor.fuelCapacity;
     const legs = load => POWERS.map(p => ({ p, ...GT.flight(s, load, job.distance, p) })).filter(f => f.fuel <= tank);
-    const out = legs(d.capacity), ret = legs(back), limit = 24 * d.capacity / job.perDay;
+    const out = legs(d.capacity), ret = legs(back), needs = job.perDay / d.capacity, step = job.interval || 1, sleep = job.sleep || 0;
     let best = null, quick = null;
     for (const a of out) for (const b of ret) {
       const x = { out: a, back: b, hours: a.hours + b.hours, fuel: a.fuel + b.fuel };
-      if (x.hours <= limit && (!best || x.fuel < best.fuel - 1e-9 || (x.fuel < best.fuel + 1e-9 && x.hours < best.hours))) best = x;
+      const better = !best || x.fuel < best.fuel - 1e-9 || (x.fuel < best.fuel + 1e-9 && x.hours < best.hours);
+      if (better && 24 / x.hours >= needs - 1e-9 && tripsPerDay(a.hours, b.hours, step, sleep) >= needs - 1e-9) best = x;
       if (!quick || x.hours < quick.hours) quick = x;
     }
     const x = best || quick; if (!x) return null;
     const cost = buildCost(d, parts, price); if (cost == null) return null;
     const kit = price(KIT), repair = kit == null ? null : x.hours * 0.004 * Math.ceil(s.emptyWeight / 10) * kit;
-    return { d, ...x, keepsUp: !!best, empty: s.emptyWeight, fuelPerT: x.fuel * fuelPrice / d.capacity, runPerT: (x.fuel * fuelPrice + (job.countRepairs ? repair || 0 : 0)) / d.capacity, cost, repair, every: d.capacity / job.perDay };
+    const trips = tripsPerDay(x.out.hours, x.back.hours, step, sleep);
+    return { d, ...x, trips, needs, canMove: trips * d.capacity, keepsUp: !!best, empty: s.emptyWeight, fuelPerT: x.fuel * fuelPrice / d.capacity, runPerT: (x.fuel * fuelPrice + (job.countRepairs ? repair || 0 : 0)) / d.capacity, cost, repair, every: d.capacity / job.perDay };
   }
 
-  // job: {distance, perDay, backLoad 0..1, maxWait days, payback days, boost}; base: the ship to beat.
+  // job: {distance, perDay, backLoad 0..1, maxWait days, payback days, boost,
+  // interval and sleep hours}; base: the ship to beat.
   function design(game, price, base, job, parts = PARTS) {
     const now = run(base, job, parts, price); if (!now) return { now: null, best: null, options: [] };
     const top = Math.max(10, job.perDay * job.maxWait), caps = [...new Set(Array.from({ length: 16 }, (_, i) => { const c = top * Math.pow(0.05, 1 - (i + 1) / 16), r = c >= 1000 ? 50 : c >= 100 ? 10 : 1; return Math.min(top, Math.max(1, Math.round(c / r) * r)); }))];
@@ -58,16 +77,6 @@
     const paying = all.filter(r => r.save > 0).sort((a, b) => a.days - b.days)[0] || null;
     return { now, best: fits[0] || null, value, options: pick.slice(0, 5), nearest: paying, leastFuel: [...all].sort(near)[0] || null, cheapest: [...all].sort((a, b) => a.cost - b.cost)[0] || null };
   }
-  // One-way legs a ship flies a day. It can only leave every `step` hours while the player is
-  // awake. `sleep` hours in a row each day have no dispatches, though a ship in flight keeps going.
-  function legsPerDay(leg, step, sleep) {
-    step = Math.max(0.05, step); const awake = 24 - Math.min(23.9, Math.max(0, sleep)), e = 1e-6;
-    if (awake >= 24) return 24 / (Math.ceil(leg / step - e) * step);
-    const leave = t => { const day = Math.floor((t + e) / 24), slot = Math.max(0, Math.ceil((t - day * 24) / step - e)) * step; return slot < awake - e ? day * 24 + slot : (day + 1) * 24; };
-    const seen = new Map(); let t = 0;
-    for (let n = 0; ; n++) { const at = Math.round((t % 24) * 1e4); if (seen.has(at)) { const [m, from] = seen.get(at); return (n - m) / ((t - from) / 24); } seen.set(at, [n, t]); t = leave(t + leg); }
-  }
-
   // What the player's own ships can carry between a base and the exchange. Ships fly full both
   // ways and wait for the next time the player can dispatch them.
   // `share` is the part of the ships' time this base gets. Cost counts fuel and ship repairs.
@@ -97,5 +106,5 @@
       return { cost, ships: [...use.values()] };
     } };
   }
-  root.GTDesign = { fleet, legsPerDay, PURPOSES, PARTS, run, design, emptyWeight, hullFrom, buildCost, reactorsFor };
+  root.GTDesign = { fleet, tripsPerDay, legsPerDay, PURPOSES, PARTS, run, design, emptyWeight, hullFrom, buildCost, reactorsFor };
 })(typeof window === 'undefined' ? globalThis : window);

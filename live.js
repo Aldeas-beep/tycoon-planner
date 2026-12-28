@@ -10,6 +10,8 @@
   const PATH = { market: '/public/exchange/mat-details', company: '/public/company', bases: '/public/company/bases', warehouses: '/public/company/warehouses' };
   const FRESH = 600e3; // opening or reloading the page reuses data younger than this
   const GAP = 30e3; // shortest time between two refreshes
+  // The ship builder's own names. The API only names the part each emitter is built from.
+  const EMITTERS = { 1: 'Basic', 2: 'Advanced Short Range', 3: 'Advanced Efficient', 4: 'Advanced Long Range', 5: 'Superior Short Range', 6: 'Superior Efficient', 7: 'Superior Long Range' };
   const amt = l => (l || []).map(x => [x.id ?? x.i, x.am ?? x.a]);
 
   class Limited extends Error { constructor(until, message = 'Out of refreshes') { super(message); this.until = until; } }
@@ -99,7 +101,7 @@
         buildings: g.buildings.map(b => ({ id: b.id, n: b.name, cm: amt(b.constructionMaterials), wn: b.workersNeeded, wh: b.workersHousing, sp: b.specialization, tier: b.tier })),
         workers: g.workers.map(w => ({ ty: w.type, cons: w.consumables.map(c => [c.matId, c.amount, c.essential ? 1 : 0]) })),
         planets: g.systems.flatMap(s => (s.planets || []).map(p => ({ id: p.id, n: p.name, x: p.x / ly, y: p.y / ly, tier: p.tier, fert: p.fert, mats: (p.mats || []).map(a => [a.id, a.ab]) }))),
-        emitters: g.shipEmitters.map(e => ({ ...e, name: `${g.materials.find(q => q.id === e.cost)?.name} (${e.maxSpeed} ly/h)` })), reactors: g.shipReactors };
+        emitters: g.shipEmitters.map(e => { const part = g.materials.find(q => q.id === e.cost)?.name || ''; return { ...e, name: EMITTERS[e.type] || part, part }; }), reactors: g.shipReactors };
     }
     return { refresh, status, gameData, cached, forget: () => drop('gt-company') };
   }

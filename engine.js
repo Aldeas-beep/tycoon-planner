@@ -133,7 +133,7 @@
     };
     // Update #23 set a floor on efficiency: hydrogen 45%, fission 55%, antimatter 70%.
     const t = time(power), eff = Math.max(1 - (power - 0.2), { 1: 0.45, 2: 0.55, 3: 0.7 }[ship.reactor.type] || 0);
-    return { ratio: t.ratio, hours: t.base / Math.min(1, (ship.condition ?? 1) + 0.2) / 4 / (ship.boost || 1),
+    return { ratio: t.ratio, eff, hours: t.base / Math.min(1, (ship.condition ?? 1) + 0.2) / 4 / (ship.boost || 1),
       fuel: ship.reactors * ship.reactor.fuelConsumption / eff * time(0.5).base * (ship.fuelPerk || 1) };
   }
   // Cheapest way to move `total` tonnes within `limit` hours. Compares trips, load split and power for each leg.
