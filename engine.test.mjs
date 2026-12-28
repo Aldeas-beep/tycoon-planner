@@ -220,3 +220,20 @@ test('when the current ship cannot do the job, no dearer design would pay back i
   const one = D({}).best, two = D({ ships: 2 }).best; assert.equal(two.ships, 2); assert.ok(two.canMove * 2 >= 7200 - 1e-6 && one.canMove >= 7200 - 1e-6);
   near(two.refit, 2 * GTDesign.refitCost(base, two.d, GTDesign.PARTS, i => P[i])); assert.ok(!D({ perDay: 100 }).fresh);
 });
+
+test('switching is worked out one building at a time, for the whole base', () => {
+  const g = structuredClone(game), mk = structuredClone(market); g.recipes.push({ id: 4, b: 2, ty: 2, t: 60, in: [[1, 4]], out: [1, 3] });
+  for (const K of [30, 100, 1e6]) for (const slots of [[B(2, 2, 3), B(2, 2, 1), B(2, 2, 2)], [B(2, 2, 1), B(1, 1, 2)], [B(4, 2, 1), B(2, 2, 2), B(2, 2, 1)]]) {
+    const run = buildingSlots => GTCompany.analyse(g, mk, { tech: {} }, [{ id: 1, planetId: 9, buildingSlots, workforce: wf(300, [{ matId: 3, rate: 2 }]) }], [], () => flat(K, 2)).bases[0], a = run(slots);
+    for (const l of a.lines) {
+      for (const o of l.options) {
+        near(o.steps.reduce((t, x) => t + x.gain, 0), o.steps.at(-1).total); assert.deepEqual(o.steps.map(x => x.level), [...o.steps.map(x => x.level)].sort((x, y) => x - y));
+        for (const x of o.steps) near(x.change.goods.reduce((t, q) => t + q.money, 0) + x.change.supplies + x.change.repair + x.change.shipping, x.gain);
+        assert.ok(l.gain >= Math.max(...o.steps.map(x => x.total)) - 1e-6); // a switch that pays is never missed
+        // The first step equals really changing just that building.
+        const at = slots.map((s, i) => [s, i]).filter(([s]) => s.building.type === l.type.id && s.building.task.rId === l.now.id).sort((x, y) => x[0].building.level - y[0].building.level)[0][1];
+        const next = structuredClone(slots); next[at].building.task.rId = o.p.id; near(run(next).day.profit - a.day.profit, o.first);
+      }
+    }
+  }
+});

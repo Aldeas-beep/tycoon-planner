@@ -49,6 +49,17 @@
     return { lines, profit: lines.reduce((t, l) => t + l.profit, 0), outT, inT, supT, inn: z.inn, out: z.out, made: z.made, wantSup: z.tons, K, rate, trip, fed, supplyLimit: Math.min(1, ...works.map((w, j) => (w.p ? supplyK[j] : 1))), outLimit: fo };
   }
 
+  // What differs between two versions of a base, in money a day. Goods the base makes and uses itself cancel out.
+  function change(m, a, b) {
+    const goods = [];
+    for (const [kind, sign] of [['out', 1], ['inn', -1]]) for (const id of new Set([...a[kind].keys(), ...b[kind].keys()])) {
+      const q = get(b[kind], id) - get(a[kind], id); if (Math.abs(q) > 1e-6) goods.push({ mat: m.mat.get(id), kind, q, money: sign * q * m.price(id) });
+    }
+    const sum = f => b.lines.reduce((t, l) => t + f(l), 0) - a.lines.reduce((t, l) => t + f(l), 0);
+    const repair = -sum(l => l.repair), shipping = -sum(l => l.shipOut + l.shipIn), profit = b.profit - a.profit;
+    return { goods: goods.sort((x, y) => y.money - x.money), repair, shipping, supplies: profit - repair - shipping - goods.reduce((t, g) => t + g.money, 0), profit };
+  }
+
   const NUM = ['units', 'sales', 'wages', 'repair', 'outTons', 'inTons', 'supTons', 'shipOut', 'shipIn', 'before', 'profit'];
   const total = list => { const o = { ...list[0], inputs: list[0].inputs.map(i => ({ ...i })) }; for (const l of list.slice(1)) { for (const f of NUM) o[f] += l[f]; l.inputs.forEach((i, n) => { for (const f of ['q', 'cost', 'tons']) o.inputs[n][f] += i[f]; }); } return o; };
 
@@ -89,14 +100,24 @@
       works.forEach((w, j) => { const g = groups.get(w.key) || { type: w.t, now: w.p, busy: w.busy, known: !!w.p || !w.busy, at: [] }; g.at.push(j); groups.set(w.key, g); });
       const lines = [...groups.values()].map(g => {
         const mine = g.at.map(j => works[j]), sum = total(g.at.map(j => now.lines[j])), options = [];
-        // Try each other good here and rework the whole base, since ships are shared.
+        // Try each other good, moving one more building at a time (lowest level first), and rework the
+        // whole base each time, since ships and goods are shared. `steps` are the changes one by one.
+        const order = [...g.at].sort((x, y) => works[x].level - works[y].level);
         if (g.known) for (const p of m.produce) {
           if (p.b.id !== g.type.id || p === g.now || p.tech > (setup.tech?.[p.b.sp] || 0) || (!setup.festive && p.mat.ty === 15) || !(p.volume > 0)) continue;
-          const s = simulate(m, works.map((w, j) => (g.at.includes(j) ? { ...w, p } : w)), rates, fleet), o = total(g.at.map(j => s.lines[j]));
-          if (o.units <= p.volume * GT.MARKET_SHARE) options.push({ ...o, base: s.profit - now.profit });
+          const steps = []; let before = now;
+          for (let n = 1; n <= order.length; n++) {
+            const moved = order.slice(0, n), s = simulate(m, works.map((w, j) => (moved.includes(j) ? { ...w, p } : w)), rates, fleet);
+            if (moved.reduce((t, j) => t + s.lines[j].units, 0) > p.volume * GT.MARKET_SHARE) break;
+            steps.push({ level: works[order[n - 1]].level, gain: s.profit - before.profit, total: s.profit - now.profit, change: change(m, before, s), slowest: Math.min(...s.lines.filter(l => l.p).map(l => l.k)) }); before = s;
+          }
+          if (!steps.length) continue;
+          const top = steps.reduce((a, c, n) => (c.total > steps[a].total ? n : a), 0);
+          options.push({ p, steps, first: steps[0].gain, count: steps[top].total > 0 ? top + 1 : 0, base: steps[top].total });
         }
-        options.sort((a, c) => c.base - a.base); const top = options[0]?.base > 0 ? options[0] : null;
-        return { ...g, sum: { ...sum, base: 0 }, count: mine.length, levels: mine.reduce((t, w) => t + w.level, 0), eff: avg(mine.map(w => w.eff)), cond: Math.min(...mine.map(w => w.cond)), ship: avg(g.at.map(j => now.lines[j].k)), profit: sum.profit, options, best: top ? top.p : g.now, gain: top ? top.base : 0 };
+        options.sort((a, c) => c.first / c.steps[0].level - a.first / a.steps[0].level);
+        const top = options.reduce((a, c) => (c.base > (a?.base || 0) ? c : a), null);
+        return { ...g, sum: { ...sum, base: 0 }, count: mine.length, levels: mine.reduce((t, w) => t + w.level, 0), eff: avg(mine.map(w => w.eff)), cond: Math.min(...mine.map(w => w.cond)), ship: avg(g.at.map(j => now.lines[j].k)), profit: sum.profit, options, best: top ? top.p : g.now, gain: top ? top.base : 0, move: top ? top.count : 0 };
       }).sort((a, c) => c.gain - a.gain || c.profit - a.profit);
       const use = new Map(rates); now.lines.forEach(l => { if (!l.p) return; for (const i of l.inputs) plus(use, i.mat.id, i.q); plus(use, l.p.r.out[0], -l.units); });
       const store = b.warehouse?.mats ? b.warehouse : wh.get(b.warehouseId), stock = new Map((store?.mats || []).map(x => [x.id, x.am]));
