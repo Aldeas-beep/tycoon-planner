@@ -60,8 +60,10 @@
     const overhead = states => { const B = sum(states.map(burden)); return sum(states.map(wageBill)) * Math.max(0, B - 2000) / 1e5; };
     const profit = (S, mul = 1) => run(S, mul).profit - overhead([S, ...(S.others || [])]);
 
-    const sells = (S, s) => { const { goods } = ctx(S.planetId, 1); return [...s.out].every(([id, q]) => { if (!(q > 1e-6)) return true; const p = goods.find(p => p.r.out[0] === id); return !p || q <= Math.max(p.volume * GT.MARKET_SHARE, get(S.already, id)) + 1e-6; }); };
-    const goodsOf = (S, t) => ctx(S.planetId, 1).goods.filter(p => p.b.id === t.id);
+    const sells = (S, s) => { const { m, goods } = ctx(S.planetId, 1);
+      if (S.chosen) { let all = 0, other = 0; for (const [id, q] of s.out) { const v = q * (m.price(id) || 0); all += v; if (!S.chosen.has(id)) other += v; } if (other > all * 0.15 + 1e-6) return false; } // a base for chosen goods sells only a little of anything else
+      return [...s.out].every(([id, q]) => { if (!(q > 1e-6)) return true; const p = goods.find(p => p.r.out[0] === id); return !p || q <= Math.max(p.volume * GT.MARKET_SHARE, get(S.already, id)) + 1e-6; }); };
+    const goodsOf = (S, t) => ctx(S.planetId, 1).goods.filter(p => p.b.id === t.id && (!S.only || S.only.has(p.r.out[0]))); // S.only limits a base to some goods
 
     // The same proportions with the fewest orders.
     const simplest = list => { const c = new Map(); for (const id of list) plus(c, id, 1); const d = [...c.values()].reduce((a, b) => { while (b) [a, b] = [b, a % b]; return a; }, 0) || 1; return [...c].flatMap(([id, n]) => Array(n / d).fill(id)); };
@@ -70,7 +72,7 @@
       const k = S.kinds.get(id), goods = goodsOf(S, k.t).map(p => p.id); if (k.fixed || !goods.length) return profit(S);
       const score = list => { k.orders = list; const s = run(S); return sells(S, s) ? s.profit : -Infinity; };
       let best = { list: k.orders, v: score(k.orders) };
-      if (!best.list.length || !isFinite(best.v)) { best = { list: [], v: score([]) }; for (const g of goods) { const v = score([g]); if (v > best.v) best = { list: [g], v }; } }
+      if (!best.list.length || !isFinite(best.v)) { best = { list: [], v: score([]) }; if (!isFinite(best.v)) best.v = -1e18; for (const g of goods) { const v = score([g]); if (v > best.v) best = { list: [g], v }; } }
       for (let n = 0; n < (quick ? 0 : 8); n++) {
         const l = best.list, near = goods.flatMap(g => [...(l.length < slots ? [[...l, g]] : []), ...l.map((x, i) => (x === g ? null : l.map((y, j) => (j === i ? g : y)))).filter(Boolean)]).concat(l.length > 1 ? l.map((_, i) => l.filter((_, j) => j !== i)) : []);
         let top = best; for (const list of near) { const v = score(list); if (v > top.v + 1) top = { list, v }; } if (top === best) break; best = top;
@@ -103,9 +105,9 @@
     const housed = S => { const N = need(S), H = room(S); return N.map((n, i) => (n ? H[i] / n : 1)); };
 
     // Every single thing worth considering at a base. `quick` keeps new types to one good.
-    function moves(S, picks, swaps = false) {
+    function moves(S, picks, swaps = false, fast = false) {
       const was = housed(S), before = profit(S), out = [], add = (T, m) => { if (!T || !(m.cost != null) || Number.isNaN(m.cost)) return; m.gain = profit(T) - before; m.S = T; m.pay = m.cost <= 0 ? 0 : m.gain > 0 ? m.cost / m.gain : Infinity; out.push(m); };
-      const finish = (T, m, id) => { const h = house(T, was); if (!h) return; if (id != null) tune(T, id); add(T, { ...m, homes: h, cost: m.cost + sum(h.map(x => x.cost)) }); };
+      const finish = (T, m, id) => { const h = house(T, was); if (!h) return; if (id != null && !(fast && S.kinds.get(id)?.orders.length)) tune(T, id); add(T, { ...m, homes: h, cost: m.cost + sum(h.map(x => x.cost)) }); };
       const newKind = (T, t, l = 1) => { const k = T.kinds.get(t.id) || { t, at: [], cond: 1, orders: [] }; k.at.push({ l, c: 1 }); T.kinds.set(t.id, k); };
       for (const k of S.kinds.values()) { if (k.fixed || !k.orders.length) continue; const T = clone(S), at = T.kinds.get(k.t.id).at, i = lowest(at), from = at[i].l; at[i].l++; finish(T, { kind: 'upgrade', t: k.t, from, cost: cost.level(k.t, S.tier, from) }, k.t.id); }
       const fresh = picks.filter(t => goodsOf(S, t).length);
@@ -128,14 +130,20 @@
     }
 
     // Best next steps in order. Each step is measured with the ones before it done.
-    function grow(S, { budget = Infinity, steps = 8, longest = Infinity, first = [] } = {}) {
+    function grow(S, { budget = Infinity, steps = 8, longest = Infinity, first = [], biggest = false, fast = false } = {}) {
       const list = []; let spent = 0, top = clone(S); const types = [...new Set([...first, ...picks(S.planetId, S.share).map(x => x.t)])];
       for (let n = 0; n < steps; n++) {
-        const all = moves(top, types).filter(m => m.gain > 100 && m.pay <= longest && spent + m.cost <= budget).sort((a, b) => a.pay - b.pay || b.gain - a.gain); if (!all.length) break;
+        const all = moves(top, types, false, fast && n >= 12).filter(m => m.gain > 100 && m.pay <= longest && spent + m.cost <= budget && (!m.S.chosen || sells(m.S, run(m.S)))).sort((a, b) => (biggest ? 0 : a.pay - b.pay) || b.gain - a.gain); if (!all.length) break;
         const best = all[0], v0 = profit(top); if (best.t && best.S.kinds.has(best.t.id)) { tune(best.S, best.t.id); best.gain = profit(best.S) - v0; best.pay = best.cost > 0 ? best.cost / best.gain : 0; }
         best.list = best.S.kinds.get(best.t.id)?.orders || []; best.was = top; list.push(best); spent += best.cost; top = best.S;
       }
       return { list, S: top, cost: spent };
+    }
+    // The most profit a fixed amount of money can add. Cheapest-first leaves money over when the budget is
+    // small, so taking the biggest gains first is tried as well.
+    function spend(S, budget, first) {
+      const a = grow(S, { budget, steps: 120, first, fast: true }); if (a.list.length > 12) return a;
+      const b = grow(S, { budget, steps: 12, first, fast: true, biggest: true }); return profit(b.S) > profit(a.S) + 1 ? b : a;
     }
     // Days to earn a cost back, with today's bonus running out on its dates.
     function payback(costNow, gainAt, now = Date.now()) {
@@ -167,30 +175,11 @@
     const empty = (planetId, share, S1) => ({ planetId, tier: planets.get(planetId)?.tier || 1, kinds: new Map(), homes: [], homeSize: S1?.homeSize || 1, extraRoom: [0, 0, 0, 0], share, others: S1 ? [S1, ...(S1.others || [])] : [], open: 5, debris: 15, cleared: 0, rates: new Map(), workers: [0, 0, 0, 0], staff: [1, 1, 1, 1], overhead: S1?.overhead || 1, already: new Map() });
 
     // ---- A new base ----
-    // Works out buildings for a list of goods and daily amounts, making ingredients on the spot where the planet allows.
-    function buildFor(planetId, wants, S1, { chain = true, mul = 1, share = 0.2 } = {}) {
-      const { by, goods } = ctx(planetId, mul), S = empty(planetId, share, S1), total = new Map(), bought = new Map(), pickOf = new Map();
-      const best = id => { if (!pickOf.has(id)) pickOf.set(id, goods.filter(p => p.r.out[0] === id).sort((a, b) => b.profit - a.profit)[0] || null); return pickOf.get(id); };
-      const want = (id, q, asked, depth = 0) => { const p = (asked || chain) && depth < 6 ? best(id) : null; if (!p) { plus(bought, id, q); return; } plus(total, p.id, q); for (const [i, a] of p.r.in) want(i, a * q / p.r.out[1], false, depth + 1); };
-      for (const [id, q] of wants) if (q > 0) want(id, q, true);
-      const missing = [...wants].filter(([id, q]) => q > 0 && !best(id)).map(([id]) => id), byType = new Map(); for (const [id, q] of total) { const p = by.get(id); byType.set(p.b, [...(byType.get(p.b) || []), { p, q }]); }
-      let spent = 0; const steps = [];
-      for (const [t, list] of byType) {
-        // The order mix that needs the fewest levels to cover every good.
-        const mixes = list.length > slots ? [list.map(x => x.p)] : GTCompany.allMixes(list.map(x => x.p), slots).filter(l => list.every(x => l.includes(x.p)));
-        const levels = l => { const time = sum(l.map(p => p.r.t / p.speed)); return Math.max(...list.map(({ p, q }) => q / p.units / (l.filter(y => y === p).length * p.r.t / p.speed / time))); };
-        const mix = mixes.map(l => ({ l, n: levels(l) })).sort((a, b) => a.n - b.n)[0], n = Math.max(1, Math.ceil(mix.n - 0.02));
-        for (let i = 0; i < n; i++) { const a = addLevel(S, t, false); if (!a) return null; spent += a.cost; steps.push(a); }
-        S.kinds.get(t.id).orders = mix.l.map(p => p.id);
-      }
-      const h = house(S, [1, 1, 1, 1]); if (!h) return null; spent += sum(h.map(x => x.cost));
-      return { S, cost: spent, missing, bought, total, wants, chain };
-    }
     // From a plan saved in the game: [{type, level}], or the live slot list.
     function fromPlan(planetId, slotsList, S1, share = 0.2) {
       const S = empty(planetId, share, S1); let spent = 0;
       for (const { t, l } of slotsList) { const at = plot(S); spent += (at ?? 0) + cost.worth(t, S.tier, l); if (t.wh?.some(Boolean) && !t.wn?.some(Boolean)) S.homes.push({ t, l }); else if (t.wn?.some(Boolean)) { const k = S.kinds.get(t.id) || { t, at: [], cond: 1, orders: [] }; k.at.push({ l, c: 1 }); S.kinds.set(t.id, k); } }
-      return { S, cost: spent, missing: [], bought: new Map() };
+      return { S, cost: spent };
     }
     // Whole company with and without the new base. Ships are split whichever way earns most.
     const SHARES = [0.02, 0.05, 0.1, 0.2, 0.35, 0.5];
@@ -204,56 +193,58 @@
     }
     const setupCost = (planetId, hq, permits) => { const tier = planets.get(planetId)?.tier || 1, base = cost.base(tier), up = permits > 0 ? 0 : cost.hq(hq || 1); return { base, hq: up, total: (base ?? NaN) + (up ?? NaN) }; };
 
-    // What a base takes in each day: worker supplies and ingredients it doesn't make.
-    const uses = (S, mul = 1) => { const s = run(S, mul), o = new Map(S.rates); for (const [id, q] of s.inn) plus(o, id, q); return new Map([...o].filter(([, q]) => q > 1e-6)); };
-
     // Planets ranked without building a full model of each. Extraction and farming grow with abundance.
     const centre = game.planets.find(p => p.tier === 0), far = p => (centre ? Math.hypot(p.x - centre.x, p.y - centre.y) : 0);
     const rateOn = (r, p) => (r.ty === 2 ? 1 : (r.ty === 1 ? p.mats.find(a => a[0] === r.out[0])?.[1] || 0 : p.fert || 0) / 100);
     const near = (within, taken) => game.planets.filter(p => p.tier > 0 && !taken.has(p.id) && far(p) <= within);
     const kitCost = tier => (tier > 1 ? cost.base(tier) - cost.base(1) : 0);
-    function forGoods(ids, within, taken, n = 6) { // planets where every one of these recipes runs, fewest levels first
-      const list = ids.map(({ id, q }) => ({ r: recipes.get(id), q })).filter(x => x.r.ty !== 2);
-      return near(within, taken).map(p => ({ p, v: sum(list.map(({ r, q }) => { const a = rateOn(r, p); return a > 0 ? q * r.t / r.out[1] / a : Infinity; })) * (1 + 0.6 * (p.tier - 1)) * (1 + far(p) / 100) })).filter(x => isFinite(x.v)).sort((a, b) => a.v - b.v).slice(0, n).map(x => x.p);
-    }
-    function forProfit(within, taken, n = 6) {
-      const { goods } = ctx(0, 1), memo = new Map(), ship = p => { const d = Math.round(far(p)); if (!memo.has(d)) { const f = fleetFor(p, 1, 1); memo.set(d, f && f.perDay > 0 && isFinite(f.perDay) ? f.plan(Math.min(100, f.perDay)).cost / Math.min(100, f.perDay) / 2 : 0); } return memo.get(d); };
+    function forProfit(within, taken, n, only) {
+      const goods = ctx(0, 1).goods.filter(p => !only || only.has(p.r.out[0])), memo = new Map(), ship = p => { const d = Math.round(far(p)); if (!memo.has(d)) { const f = fleetFor(p, 1, 1); memo.set(d, f && f.perDay > 0 && isFinite(f.perDay) ? f.plan(Math.min(100, f.perDay)).cost / Math.min(100, f.perDay) / 2 : 0); } return memo.get(d); };
       const m = ctx(0, 1).m, wt = id => m.mat.get(id)?.w || 0, info = goods.map(p => ({ p, tons: p.tons + sum(p.r.in.map(([i, a]) => a * wt(i))) * p.units / p.r.out[1] }));
       return near(within, taken).map(p => { const c = ship(p), by = new Map(); for (const { p: q, tons } of info) { const a = rateOn(q.r, p) / q.abundance; if (!a) continue; const v = (q.revenue - q.supplies - tons * c) * a - q.wages - q.repair; if (!(by.get(q.b) > v)) by.set(q.b, v); }
         return { p, v: sum([...by.values()].sort((a, b) => b - a).slice(0, 4)) * 2 - kitCost(p.tier) / 10 }; }).sort((a, b) => b.v - a.v).slice(0, n).map(x => x.p);
     }
 
     const shipCost = day => day.trip?.cost || 0;
-    // The planned base against other uses of the same money. olds: the bases that exist, in state form.
-    function compare(olds, planned, { hq = 1, permits = 0, within = 20 } = {}) {
-      const taken = new Set(olds.map(S => S.planetId)), rows = [], pay = (c, f) => payback(c, f), S1 = olds[0];
-      const add = (key, S, c, extra = {}) => { if (!S || !(c >= 0)) return null; const r = together(olds, S), row = { key, S, cost: c, gain: r.gain, own: r.own, ship: shipCost(r.day), loss: r.loss, share: r.x, day: r.day, now: together(olds, S, START).gain, pay: pay(c, mul => together(olds, S, mul).gain), planet: planets.get(S.planetId), far: far(planets.get(S.planetId)), ...extra }; rows.push(row); return row; };
-      const set = id => setupCost(id, hq, permits), main = planned && add('plan', planned.S, planned.cost + set(planned.S.planetId).total, { setup: set(planned.S.planetId), built: planned.cost, planned });
-      const budget = main ? main.cost : 5e7;
-      // Grows a base from nothing with the money left after founding it.
-      const fresh = id => { const left = budget - set(id).total; if (!(left > 0)) return null; let best = null; for (const share of [0.1, 0.35]) { const g = grow(empty(id, share, S1), { budget: left, steps: 14 }); if (!g.list.length) continue; const t = together(olds, g.S); if (!best || t.gain > best.t.gain) best = { g, t, id }; } return best; };
-      const put = (key, b) => b && add(key, b.g.S, b.g.cost + set(b.id).total, { setup: set(b.id), built: b.g.cost });
-      if (planned) put('same planet', fresh(planned.S.planetId));
-      if (planned?.wants) {
-        const { by } = ctx(planned.S.planetId, 1), ids = [...planned.total].map(([id, q]) => ({ id: by.get(id).id, q })); let best = null;
-        for (const p of forGoods(ids, within, new Set([...taken, planned.S.planetId]))) { const b = buildFor(p.id, planned.wants, S1, { chain: planned.chain }); if (!b || b.missing.length) continue; const c = b.cost + set(p.id).total, g = together(olds, b.S).gain, v = g - c / 60; if (!best || v > best.v) best = { v, b, c, p }; }
-        if (best) add('same goods', best.b.S, best.c, { setup: set(best.p.id), built: best.b.cost });
+    // Chosen goods and everything that can go into making them.
+    function withInputs(ids) { const all = new Set(ids), list = [...ids]; while (list.length) { const id = list.pop(); for (const r of game.recipes) if (r.out?.[0] === id) for (const [i] of r.in) if (!all.has(i)) { all.add(i); list.push(i); } } return all; }
+
+    // The best use of an amount of money: which planet, factories and goods, against the bases that exist.
+    // planet and goods narrow the new base. plans are bases saved in the game. pause lets the page breathe.
+    async function invest(olds, { money, hq = 1, permits = 0, within = 20, planet = 0, goods = [], plans = [], pause = async () => {} } = {}) {
+      const taken = new Set(olds.map(S => S.planetId)), rows = [], set = id => setupCost(id, hq, permits), only = goods.length ? withInputs(goods) : null, S1 = olds[0];
+      const before = k => sum(olds.map(S => run(S, k).profit)) - overhead(olds), start = before(1);
+      const row = (key, after, S, cost, extra) => { // after: the old bases once the money is spent
+        const at = k => (S ? together(after, S, k).v : sum(after.map(x => run(x, k).profit)) - overhead(after)) - before(k), t = S ? together(after, S) : null, p = S && planets.get(S.planetId);
+        const o = { key, after, S, cost, gain: at(1), now: at(START), pay: payback(cost, at), ...(S ? { own: t.own, ship: shipCost(t.day), loss: t.loss, day: t.day, planet: p, far: far(p), setup: set(p.id) } : {}), ...extra }; rows.push(o); return o;
+      };
+      // Founds a base and fills it with what is left. The first planet tries two sizes for its part of the ships' time.
+      let ships = [0.1, 0.35];
+      const found = (id, budget, after = olds) => {
+        const left = budget - set(id).total; if (!(left > 0)) return null; let best = null;
+        for (const share of ships) { const S = empty(id, share, S1); S.only = only; S.chosen = only && new Set(goods); const g = spend(S, left, only ? game.buildings.filter(b => b.wn?.some(Boolean) && goodsOf(S, b).length) : []); if (!g.list.length) continue; const v = together(after, g.S).v; if (!best || v > best.v) best = { g, v, id, share, cost: g.cost + set(id).total }; }
+        return best;
+      };
+      // Money into bases that exist: each one on its own, best first.
+      const into = budget => olds.map((S, i) => ({ i, g: spend(S, budget) })).filter(x => x.g.list.length).map(x => ({ ...x, add: profit(x.g.S) - profit(olds[x.i]), after: olds.map((S, j) => (j === x.i ? x.g.S : S)) })).sort((a, b) => b.add - a.add)[0];
+      const old = into(money); if (old) row('old', old.after, null, old.g.cost, { list: old.g.list, base: old.i });
+      const picks = planet ? [planet].filter(id => !taken.has(id)) : forProfit(within, taken, 6, only).map(p => p.id), bases = [];
+      for (const id of picks) { await pause(); const b = found(id, money); if (b) { bases.push(b); ships = [b.share]; } }
+      bases.sort((a, b) => b.v - a.v);
+      const tops = bases.slice(0, 5).map(b => { const p = planets.get(b.id), t = together(olds, b.g.S); return { planet: p, far: far(p), cost: b.cost, gain: b.v - start, ship: shipCost(t.day), S: b.g.S }; });
+      if (bases[0]) {
+        ships = [0.1, 0.35]; const b = bases[0]; row('new', olds, b.g.S, b.cost, { list: b.g.list, built: b.g.cost });
+        let best = null;
+        const most = Math.min(money, b.cost + (old?.g.cost || 0)); for (const f of [0.15, 0.3, 0.45, 0.6]) { await pause(); const a = into(most * f); if (!a) continue; const n = found(b.id, money - a.g.cost, a.after); if (n && (!best || n.v > best.n.v)) best = { a, n }; }
+        if (best) row('split', best.a.after, best.n.g.S, best.n.cost + best.a.g.cost, { list: best.n.g.list, built: best.n.g.cost, oldList: best.a.g.list, oldCost: best.a.g.cost, base: best.a.i });
       }
-      // Twice the size, selling what the other bases don't use.
-      if (planned?.wants) { const b = buildFor(planned.S.planetId, new Map([...planned.wants].map(([id, q]) => [id, q * 2])), S1, { chain: planned.chain }); if (b) add('more', b.S, b.cost + set(planned.S.planetId).total, { setup: set(planned.S.planetId), built: b.cost }); }
-      // The goods that don't depend on a planet, made at the first base from bought ingredients.
-      if (planned?.wants && S1) {
-        const by = ctx(planned.S.planetId, 1).by, ids = [...planned.wants].filter(([id, q]) => q > 0 && [...planned.total.keys()].some(k => { const p = by.get(k); return p.r.out[0] === id && p.r.ty === 2; })), b = ids.length ? buildFor(S1.planetId, new Map(ids), S1, { chain: false }) : null;
-        if (b) { const T = clone(S1), was = housed(S1); let c = 0, ok = true; for (const k of b.S.kinds.values()) { const old = T.kinds.get(k.t.id); for (let i = sum(k.at.map(a => a.l)); i > 0 && ok; i--) { const a = addLevel(T, k.t, false); if (a) c += a.cost; else ok = false; } if (ok) { const x = T.kinds.get(k.t.id); if (old) tune(T, k.t.id); else x.orders = k.orders; } }
-          const h = ok && house(T, was); if (h) { c += sum(h.map(x => x.cost)); rows.push({ key: 'at home', S: T, was: S1, goods: ids.map(([id]) => id), cost: c, gain: profit(T) - profit(S1), now: profit(T, START) - profit(S1, START), pay: pay(c, mul => profit(T, mul) - profit(S1, mul)), planet: planets.get(S1.planetId) }); } }
-      }
-      const found = []; for (const p of forProfit(within, taken, 8)) { const b = fresh(p.id); if (b) found.push(b); }
-      found.sort((a, b) => b.t.gain - a.t.gain); put('best base', found[0]);
-      const tops = found.slice(0, 5).map(b => ({ planet: planets.get(b.id), far: far(planets.get(b.id)), cost: b.g.cost + set(b.id).total, gain: b.t.gain, ship: shipCost(b.t.day), loss: b.t.loss, S: b.g.S }));
-      for (const S of olds) { const g = grow(S, { budget, steps: 20 }), gain = profit(g.S) - profit(S); rows.push({ key: 'old base', S: g.S, was: S, list: g.list, cost: g.cost, gain, now: profit(g.S, START) - profit(S, START), pay: pay(g.cost, mul => profit(g.S, mul) - profit(S, mul)), planet: planets.get(S.planetId) }); }
-      return { rows, tops, main, budget };
+      for (const p of plans) { if (taken.has(p.planetId)) continue; await pause(); const b = fromPlan(p.planetId, p.list, S1); if (!b.S.kinds.size) continue; tuneAll(b.S); const c = b.cost + set(p.planetId).total; if (c >= 0) row('saved', olds, b.S, c, { built: b.cost }); }
+      const least = Math.min(...(planet ? [planet] : forProfit(within, taken, 6, only).map(p => p.id)).map(id => set(id).total).filter(c => c > 0));
+      const fits = rows.filter(x => x.gain > 0 && x.cost <= money).sort((a, b) => b.gain - a.gain);
+      const next = fits.length ? null : olds.map(S => grow(S, { steps: 1, fast: true }).list[0]).filter(Boolean).sort((a, b) => a.cost - b.cost)[0] || null;
+      return { next, rows: rows.sort((a, b) => b.gain - a.gain), best: fits[0] || null, tops, least, money };
     }
-    return { uses, compare, far, ctx, run, profit, tune, tuneAll, moves, picks, grow, payback, fromBase, empty, buildFor, fromPlan, together, setupCost, need, room, cost, clone, START, addLevel, house, housed, overhead, planets, types, recipes };
+    return { invest, withInputs, spend, far, ctx, run, profit, tune, tuneAll, moves, picks, grow, payback, fromBase, empty, fromPlan, together, setupCost, need, room, cost, clone, START, addLevel, house, housed, overhead, planets, types, recipes };
   }
   root.GTPlots = { create, growth, hqGrowth };
 })(typeof window === 'undefined' ? globalThis : window);

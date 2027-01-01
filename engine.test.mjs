@@ -273,11 +273,19 @@ test('payback uses the bonus only while it lasts', () => {
   near(E.payback(150, gain), 1); near(E.payback(300 + 120, gain), 3); near(E.payback(300 + 480 + 100, gain), 7); assert.equal(E.payback(10, () => -1), Infinity); assert.equal(E.payback(-5, gain), 0);
 });
 
-test('a planned base is big enough for the goods asked for', () => {
-  const E = plots(), S = plotState(E), b = E.buildFor(9, new Map([[2, 20]]), S), s = E.run(b.S, 1, 1); assert.ok((s.made.get(2) || 0) >= 20 * .97, String(s.made.get(2)));
-  assert.ok(E.room(b.S)[0] >= E.need(b.S)[0]); assert.deepEqual(E.buildFor(9, new Map([[3, 5]]), S).missing, [3]);
+test('money is spent within the amount given, and every gain can be checked', async () => {
+  const g = structuredClone(game), m = structuredClone(market); g.materials.push(...['Concrete', 'Construction Kit', 'Construction Vehicle', 'Prefab Kit', 'Amenities'].map((n, i) => ({ id: 10 + i, n, w: 1 }))); m.mats.push(...[10, 11, 12, 13, 14].map(id => M(id, 100, 1e4)));
+  g.planets = [{ ...g.planets[0], x: 1, y: 0 }, { id: 5, n: 'Exchange', tier: 0, mats: [], fert: 0, x: 0, y: 0 }, { id: 11, n: 'Near', tier: 1, mats: [[1, 100]], fert: 0, x: 2, y: 0 }, { id: 12, n: 'Far', tier: 1, mats: [[1, 100]], fert: 0, x: 50, y: 0 }];
+  for (const K of [null, 300]) {
+    const E = GTPlots.create({ game: g, setup: { tech: {}, slots: 4 }, models: (planet, mul) => GT.model(g, m, { tech: {}, planet, bonus: mul, festive: true }), fleetFor: (p, share) => (K ? flat(K * share, 2) : null) }), S = E.fromBase(plotBase, GTCompany.read(g, m, { tech: {} }, [plotBase])[0], 1, []); let last = -1;
+    for (const money of [1e4, 1e5, 4e5, 1e6]) {
+      const o = await E.invest([S], { money }); for (const r of o.rows) { assert.ok(r.cost <= money + 1e-6, `${r.key} costs ${r.cost} of ${money}`); near(r.gain, (r.S ? E.together(r.after, r.S).v : E.profit(r.after[0])) - E.profit(S)); }
+      const gain = o.best?.gain || 0; assert.ok(gain >= last - 1e-6, `more money earns less: ${gain} after ${last}`); last = gain; assert.ok(!o.tops.some(t => t.planet.n === 'Far' || t.planet.n === 'P'));
+    }
+    const one = await E.invest([S], { money: 1e6, planet: 11, goods: [1] }); assert.ok(one.rows.filter(r => r.S).every(r => r.planet.id === 11 && [...r.S.kinds.values()].every(k => k.orders.every(o => o === 2))));
+    const two = await E.invest([S], { money: 1e6, planet: 11, goods: [2] }); for (const r of two.rows.filter(r => r.S)) assert.ok((E.run(r.S).out.get(1) || 0) * 100 <= .15 * (E.run(r.S).out.get(2) || 0) * 1000 + 1, 'sells mostly the chosen good');
+  }
 });
-
 test('one day of dumping does not move the typical price', () => {
   const m = structuredClone(market); m.at = '2026-12-28T10:00:00Z'; m.mats[0].h[3][1] = 10; m.mats[0].a = 40; // API average dragged down
   assert.equal(GT.model(game, m).price(1), 100); assert.equal(GT.model(game, m, { day: '2026-12-23' }).price(1), 10); assert.equal(GT.model(game, m, { basis: 'now' }).price(1), 100);
